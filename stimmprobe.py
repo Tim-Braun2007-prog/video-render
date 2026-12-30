@@ -21,6 +21,23 @@ elif mode == "piper":
     for v in ("de_DE-thorsten-high", "de_DE-thorsten_emotional-medium"):
         subprocess.run([sys.executable, "-m", "piper.download_voices", v], check=False)
         subprocess.run([sys.executable, "-m", "piper", "-m", v, "-f", f"proben/piper_{v}.wav", "--", A + " " + B], check=False)
+elif mode == "zusammen":
+    import edge_tts, glob
+    names = ["edge_de-DE-FlorianMultilingualNeural.mp3", "edge_de-DE-SeraphinaMultilingualNeural.mp3", "edge_de-DE-ChristophNeural.mp3",
+             "edge_de-DE-TanjaNeural.mp3", "edge_en-US-AvaMultilingualNeural.mp3", "edge_en-US-BrianMultilingualNeural.mp3",
+             "piper_de_DE-thorsten-high.wav", "chatterbox_lebhaft.wav"]
+    parts = []
+    for i, n in enumerate(names, 1):
+        if not os.path.exists("proben/" + n):
+            print("fehlt", n); continue
+        asyncio.run(edge_tts.Communicate(f"Nummer {i}.", "de-DE-ConradNeural").save(f"n{i}.mp3"))
+        for src in (f"n{i}.mp3", "proben/" + n):
+            out = f"p{len(parts)}.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-af", "loudnorm=I=-16,apad=pad_dur=0.5", "-ac", "1", "-ar", "44100", out], check=True)
+            parts.append(out)
+        print("dabei", i, n)
+    open("l.txt", "w").write("".join(f"file '{p}'\n" for p in parts))
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-i", "l.txt", "-b:a", "128k", "Stimmprobe.mp3"], check=True)
 else:
     import torch, torchaudio as ta
     _l = torch.load
