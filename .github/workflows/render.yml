@@ -1,0 +1,37 @@
+name: render
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Eindeutige Job-ID (wird als Release-Tag verwendet)"
+        required: true
+      payload:
+        description: "JSON mit scene_queries, narration, subtitles, headline"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          pip install edge-tts
+      - name: Render video
+        env:
+          PAYLOAD: ${{ inputs.payload }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+        run: python render.py
+      - name: Publish as release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          gh release create "$JOB_ID" out/video.mp4 --draft --title "Render $JOB_ID" --notes "Automatisch gerendert"
+          gh release edit "$JOB_ID" --draft=false
