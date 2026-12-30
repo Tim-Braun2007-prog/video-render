@@ -34,16 +34,16 @@ def run(cmd, **kw):
 
 # Stimme: (Name, Tempo in %, Tonhoehe in Hz, Ersatz). Die "Multilingual"-Stimmen klingen am natuerlichsten.
 VOICES = {
-    "mann_1": ("de-DE-FlorianMultilingualNeural", 8, 0, "de-DE-ConradNeural"),
+    "mann_1": ("de-DE-FlorianMultilingualNeural", 8, 0, "de-DE-ChristophNeural"),
     "mann_2": ("de-DE-ChristophNeural", 8, 0, "de-DE-KillianNeural"),
-    "mann_3": ("de-DE-KillianNeural", 8, 0, "de-DE-ConradNeural"),
-    "mann_tief": ("en-US-BrianMultilingualNeural", 4, -14, "de-DE-ConradNeural"),
-    "frau_1": ("de-DE-SeraphinaMultilingualNeural", 8, 0, "de-DE-KatjaNeural"),
-    "frau_2": ("en-US-AvaMultilingualNeural", 8, 0, "de-DE-AmalaNeural"),
-    "frau_3": ("de-DE-TanjaNeural", 8, 0, "de-DE-AmalaNeural"),
-    "kind": ("en-US-AvaMultilingualNeural", 10, 48, "de-DE-AmalaNeural"),
-    "oma": ("de-DE-KatjaNeural", -6, -12, "de-DE-KatjaNeural"),
-    "erzaehler": ("de-DE-ConradNeural", 10, 0, "de-DE-KillianNeural"),
+    "mann_3": ("de-DE-KillianNeural", 8, 0, "de-DE-ChristophNeural"),
+    "mann_tief": ("en-US-BrianMultilingualNeural", 4, -14, "de-DE-ChristophNeural"),
+    "frau_1": ("de-DE-SeraphinaMultilingualNeural", 8, 0, "de-DE-TanjaNeural"),
+    "frau_2": ("en-US-AvaMultilingualNeural", 8, 0, "de-DE-TanjaNeural"),
+    "frau_3": ("de-DE-TanjaNeural", 8, 0, "de-DE-TanjaNeural"),
+    "kind": ("en-US-AvaMultilingualNeural", 10, 48, "de-DE-TanjaNeural"),
+    "oma": ("de-DE-KatjaNeural", -6, -12, "de-DE-TanjaNeural"),
+    "erzaehler": ("de-DE-ConradNeural", 10, 0, "de-DE-ChristophNeural"),
 }
 # Betonung je Gefuehl: Tempo, Tonhoehe, Lautstaerke
 MOOD = {"neutral": (0, 0, 0), "froh": (4, 10, 5), "wuetend": (8, 6, 25), "traurig": (-12, -8, -8), "schock": (8, 18, 20),
@@ -91,6 +91,12 @@ CAST = {
 }
 
 
+def clean_id(v):
+    """Gleicht Schreibweisen an: herrpohl, Herr_Pohl und "herr pohl" sind dieselbe Figur."""
+    v = " ".join(str(v or "").replace("_", " ").replace("-", " ").split()).lower()
+    return next((k for k in CAST if k.replace(" ", "") == v.replace(" ", "")), v)
+
+
 def variety(seed, c, kind):
     """Gibt jeder Figur feste eigene Merkmale, damit keine zwei gleich aussehen."""
     rnd = random.Random(seed)
@@ -118,9 +124,9 @@ def load_story():
     chars = {}
     listed = [c for c in raw.get("characters") or [] if str(c.get("id") or "").strip().lower() not in ("erzaehler", "erzähler")]
     used = set()
-    listed.sort(key=lambda c: str(c.get("id") or "").strip().lower() not in CAST)  # Serienfiguren zuerst
+    listed.sort(key=lambda c: clean_id(c.get("id")) not in CAST)  # Serienfiguren zuerst
     for i, c in enumerate(listed[:5]):
-        cid = str(c.get("id") or c.get("name") or f"f{i}").strip().lower()
+        cid = clean_id(c.get("id") or c.get("name") or f"f{i}")
         c = {**c, **CAST.get(cid, {})}
         col = pick(c.get("outfit_color"), COLORS, ["blau", "rot", "gruen", "lila", "orange"][i])
         if col in used and cid not in CAST:
@@ -147,14 +153,14 @@ def load_story():
         raise SystemExit("Keine Figuren (characters) in den Daten")
     scenes = []
     for s in raw.get("scenes") or []:
-        ids = [str(x).strip().lower() for x in s.get("characters") or []]
+        ids = [clean_id(x) for x in s.get("characters") or []]
         ids = [x for x in dict.fromkeys(ids) if x in chars][:3]
         lines = []
         for l in s.get("lines") or []:
             text = " ".join(str(l.get("text") or "").split())
             if not text:
                 continue
-            sp = str(l.get("speaker") or "").strip().lower()
+            sp = clean_id(l.get("speaker"))
             sp = sp if sp in chars else "erzaehler"
             if sp != "erzaehler" and sp not in ids:
                 if len(ids) >= 3:
@@ -1181,7 +1187,7 @@ def text_block(ctx, text, cy, size, accent, progress, maxw=900):
     lines = wrap(ctx, text, maxw)
     total = sum(len(w) + 2 for w in text.split())
     pos, y = 0, cy - (len(lines) - 1) * size * 0.58 + size * 0.35
-    space = ctx.text_extents("a a").x_advance - 2 * ctx.text_extents("a").x_advance
+    space = size * 0.32
     for l in lines:
         ws = l.split()
         adv = [ctx.text_extents(w).x_advance for w in ws]
