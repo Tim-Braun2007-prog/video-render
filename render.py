@@ -35,12 +35,12 @@ def run(cmd, **kw):
 # Stimme: (Name, Tempo in %, Tonhoehe in Hz, Ersatz). Die "Multilingual"-Stimmen klingen am natuerlichsten.
 VOICES = {
     "mann_1": ("de-DE-FlorianMultilingualNeural", 8, 0, "de-DE-ConradNeural"),
-    "mann_2": ("en-US-AndrewMultilingualNeural", 8, 0, "de-DE-KillianNeural"),
+    "mann_2": ("de-DE-ChristophNeural", 8, 0, "de-DE-KillianNeural"),
     "mann_3": ("de-DE-KillianNeural", 8, 0, "de-DE-ConradNeural"),
     "mann_tief": ("en-US-BrianMultilingualNeural", 4, -14, "de-DE-ConradNeural"),
     "frau_1": ("de-DE-SeraphinaMultilingualNeural", 8, 0, "de-DE-KatjaNeural"),
     "frau_2": ("en-US-AvaMultilingualNeural", 8, 0, "de-DE-AmalaNeural"),
-    "frau_3": ("en-US-EmmaMultilingualNeural", 8, 0, "de-DE-AmalaNeural"),
+    "frau_3": ("de-DE-TanjaNeural", 8, 0, "de-DE-AmalaNeural"),
     "kind": ("en-US-AvaMultilingualNeural", 10, 48, "de-DE-AmalaNeural"),
     "oma": ("de-DE-KatjaNeural", -6, -12, "de-DE-KatjaNeural"),
     "erzaehler": ("de-DE-ConradNeural", 10, 0, "de-DE-KillianNeural"),
@@ -81,6 +81,16 @@ def pick(value, allowed, default):
     return v if v in allowed else default
 
 
+# Feste Serienfiguren: sehen in jedem Video gleich aus und klingen gleich
+CAST = {
+    "jonas": dict(hair="stachelig", hair_color="braun", outfit_color="gelb", extra="keins", size="erwachsen", voice="mann_1", kind="mensch"),
+    "mila": dict(hair="dutt", hair_color="schwarz", outfit_color="tuerkis", extra="brille", size="erwachsen", voice="frau_1", kind="mensch"),
+    "tarek": dict(hair="scheitel", hair_color="schwarz", outfit_color="gruen", extra="bart", size="erwachsen", voice="mann_2", kind="mensch"),
+    "oma gerda": dict(hair="locken", hair_color="grau", outfit_color="lila", extra="brille", size="erwachsen", voice="oma", kind="mensch"),
+    "herr pohl": dict(hair="glatze", hair_color="grau", outfit_color="braun", extra="krawatte", size="erwachsen", voice="mann_tief", kind="mensch"),
+}
+
+
 def variety(seed, c, kind):
     """Gibt jeder Figur feste eigene Merkmale, damit keine zwei gleich aussehen."""
     rnd = random.Random(seed)
@@ -108,10 +118,12 @@ def load_story():
     chars = {}
     listed = [c for c in raw.get("characters") or [] if str(c.get("id") or "").strip().lower() not in ("erzaehler", "erzähler")]
     used = set()
+    listed.sort(key=lambda c: str(c.get("id") or "").strip().lower() not in CAST)  # Serienfiguren zuerst
     for i, c in enumerate(listed[:5]):
         cid = str(c.get("id") or c.get("name") or f"f{i}").strip().lower()
+        c = {**c, **CAST.get(cid, {})}
         col = pick(c.get("outfit_color"), COLORS, ["blau", "rot", "gruen", "lila", "orange"][i])
-        if col in used:
+        if col in used and cid not in CAST:
             col = next(k for k in ("blau", "rot", "gruen", "gelb", "lila", "orange", "tuerkis") if k not in used)
         used.add(col)
         kind = pick(c.get("kind"), KINDS, "mensch")
@@ -124,7 +136,7 @@ def load_story():
             "size": 0.70 if pick(c.get("size"), ["kind", "erwachsen"], "erwachsen") == "kind" else 1.0,
             "voice": pick(c.get("voice"), VOICES, ["mann_1", "frau_1", "mann_2", "frau_2", "kind"][i]),
         }
-        variety(f"{raw.get('headline')}-{cid}", chars[cid], kind)
+        variety(cid if cid in CAST else f"{raw.get('headline')}-{cid}", chars[cid], kind)
     taken = set()
     for c in chars.values():  # jede Figur bekommt eine eigene Stimme
         if c["voice"] in taken:
@@ -168,6 +180,8 @@ def load_story():
             })
     if not scenes:
         raise SystemExit("Keine Szenen mit Text in den Daten")
+    if scenes[-1]["lines"][-1]["sound"] == "keins":
+        scenes[-1]["lines"][-1]["sound"] = "tusch"
     return {"headline": str(raw.get("headline") or "").strip(), "chars": chars, "scenes": scenes,
             "music": pick(raw.get("music"), ["lustig", "spannend", "gruselig", "ruhig"], "lustig")}
 
@@ -1302,7 +1316,7 @@ def positions(ids, chars):
 
 def build_timeline(story):
     """Vertont alle Zeilen und legt Kameraeinstellungen fest."""
-    t, shots, voice_parts, sounds = 0.25, [], [], []
+    t, shots, voice_parts, sounds = 0.12, [], [], [(0.0, "wisch"), (0.0, "boom")]
     n = 0
     for si, sc in enumerate(story["scenes"]):
         if si > 0:
@@ -1326,7 +1340,10 @@ def build_timeline(story):
             edges = np.concatenate([[0], np.cumsum(weights) / weights.sum()]) * d
             start = shots[-1]["end"] if shots else 0.0
             end = t + d + gap
-            wide = li == 0 or l["speaker"] == "erzaehler"
+            if n == 0:  # Einstieg: sofort gross auf die erste Figur
+                wide = l["speaker"] == "erzaehler"
+            else:
+                wide = li == 0 or l["speaker"] == "erzaehler"
             base = {"scene": si, "line": l, "env": env, "voice_at": t,
                     "subs": [(t + edges[k], t + edges[k + 1] + (0.12 if k == len(parts) - 1 else 0), parts[k]) for k in range(len(parts))]}
             # Lange Zeilen in zwei Einstellungen teilen, damit oefter geschnitten wird
@@ -1394,7 +1411,10 @@ def draw_frame(ctx, story, shot, t):
         zoom, fx, fy, ty = 1.16 + 0.04 * u, 540, 1010, 960
     else:
         zoom, fx, fy, ty = (1.16 if len(sc["ids"]) < 3 else 1.05) + 0.05 * u, 540, 1040, 985
-    if t - shot["start"] < 0.14:  # kleiner Schnitt-Impuls
+    if t < 0.45:  # Knall-Zoom ganz am Anfang
+        zoom *= 1 + 0.45 * (1 - t / 0.45) ** 3
+        fx += math.sin(t * 80) * 14 * (1 - t / 0.45)
+    elif t - shot["start"] < 0.14:  # kleiner Schnitt-Impuls
         zoom *= 1 + 0.035 * (1 - (t - shot["start"]) / 0.14)
     if line_["sound"] == "boom" and 0 < t - shot["subs"][-1][1] + 0.12 < 0.35:
         fx += math.sin(t * 90) * 12
