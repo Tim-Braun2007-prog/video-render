@@ -1785,6 +1785,8 @@ def draw_frame(ctx, story, shot, t):
             face = 1 if near is None or pos[near][0] > x else -1
             a = pose(action, line_, since, left, face, talk, t)
             emo, gest, m = line_["emotion"], line_["gesture"], float(shot["env"][fi]) if talk else 0.0
+            if action == "umfallen":  # immer zur Bildmitte hin fallen
+                a["rot"] = abs(a["rot"]) * (-1 if x > W / 2 else 1)
             if gest == "ruhig" and since > 1.3:
                 gest = ("schulterzucken", "zeigen", "ruhig")[int(since / 1.3) % 3]
         else:
