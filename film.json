@@ -1,0 +1,21 @@
+{"title":"3:33 Uhr","hot":["still","dreiunddreißig","hunderte","niemand","zettel","nicht","bewegt","mülltonne","riesiges","einen","dir","atem","begreifst","gelesen","handy","klingeln","alle"],
+"choice":["HANDY WEGWERFEN","STILLHALTEN"],
+"lines":[
+{"text":"Du wachst auf, weil es zu still ist.","images":[0,1],"puls":62,"fx":["glitch"],"sounds":["schlag@0"],"nebel":0.08},
+{"text":"Drei Uhr dreiunddreißig. Kein Auto. Kein Wind. Nichts.","images":[0,2],"puls":66,"nebel":0.10,"fx":["stille"]},
+{"text":"Unten auf der Straße stehen Menschen. Hunderte. Und keiner bewegt sich.","images":[2,3],"puls":78,"sounds":["stich@ende"]},
+{"text":"Du gehst runter. Du winkst. Du rufst. Niemand blinzelt.","images":[4,5],"puls":84},
+{"text":"Dann siehst du den Zettel an deiner Haustür.","images":[6],"puls":90,"fx":["flackern"],"nebel":0.10},
+{"text":"Nicht bewegen. Es sieht nur, was sich bewegt.","images":[7],"puls":104,"mood":"leise","pause":0.5,"nebel":0.06,"sounds":["schlag@ende"]},
+{"text":"Hinter dir fällt eine Mülltonne um.","images":[8],"puls":122,"mood":"schock","fx":["beben","flackern"],"sounds":["tonne@0"],"pause":0.35},
+{"text":"Du erstarrst.","images":[9],"puls":130,"fx":["zittern"],"pause":0.55,"sounds":["anstieg@0"],"abstand":[90,74]},
+{"text":"Etwas Riesiges schiebt sich zwischen die Häuser.","images":[10],"puls":138,"fx":["beben"],"sounds":["schlag@0","knurren@0.5"],"abstand":[74,48],"nebel":0.34},
+{"text":"Es beschnuppert die Menschen. Einen nach dem anderen.","images":[11,12],"puls":144,"sounds":["atem@0.6","atem@2.4"],"abstand":[48,9],"nebel":0.30},
+{"text":"Jetzt steht es vor dir. Du hältst den Atem an.","images":[13,14],"puls":156,"mood":"leise","fx":["zittern","stille"],"sounds":["knurren@0"],"abstand":[4,0],"pause":0.6},
+{"text":"Zehn Sekunden. Zwanzig. Dreißig.","images":[14,13],"puls":164,"mood":"leise","fx":["zittern","stille"],"abstand":[0,0],"pause":0.4},
+{"text":"Dann dreht es sich weg. Und du begreifst es endlich.","images":[15],"puls":128,"abstand":[6,38],"nebel":0.34},
+{"text":"Die Menschen sind gar nicht eingefroren.","images":[16],"puls":112,"sounds":["stich@0"],"pause":0.45},
+{"text":"Sie haben nur alle denselben Zettel gelesen.","images":[17],"puls":118,"sounds":["schlag@ende"],"pause":0.7},
+{"text":"Und genau jetzt fängt dein Handy an zu klingeln.","images":[18,19],"puls":170,"mood":"schock","fx":["zittern"],"sounds":["handy@1.6","schlag@ende"],"abstand":[52,31]},
+{"text":"Was machst du?","images":[19],"puls":176,"mood":"leise","fx":["zittern"],"sounds":["handy@0.9"],"abstand":[31,6]}
+]}
