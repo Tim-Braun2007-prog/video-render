@@ -11,7 +11,11 @@ OHNE = "Dark atmospheric 2D cartoon illustration, completely empty of people, no
 im = cfg["images"][idx]
 im = im if isinstance(im, dict) else {"prompt": im, "people": True}
 hero = str(cfg.get("hero") or "a stick figure with a big round white head, messy black hair and a bright orange hoodie")
-prompt = (MIT if im.get("people", True) else OHNE) + str(im["prompt"]).replace("{hero}", hero)
+text = str(im["prompt"])
+ALLEIN = ("Dark atmospheric 2D cartoon illustration of exactly one single character, alone, nobody else in the picture, no background people. The character is a simple stick figure with a big round plain white head, "
+          "thin black arms and legs and a very expressive exaggerated cartoon face, " + LOOK + PALETTE)
+andere = re.search(r"stick.figure|people|crowd|neighbou?rs?|woman|\bman\b|figures|girl|boy|everyone", text.replace("{hero}", ""), re.I)
+prompt = (OHNE if not im.get("people", True) else MIT if andere else ALLEIN) + text.replace("{hero}", hero, 1).replace("{hero}", "the same character")
 
 
 def api(u):
