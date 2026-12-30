@@ -16,7 +16,7 @@ import wave
 
 import cairo
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 W, H, FPS, SR = 1080, 1920, 30, 44100
 OUT = "out"
@@ -32,16 +32,23 @@ def run(cmd, **kw):
 
 # ---------------------------------------------------------------- Eingabe
 
+# Stimme: (Name, Tempo in %, Tonhoehe in Hz, Ersatz). Die "Multilingual"-Stimmen klingen am natuerlichsten.
 VOICES = {
-    "mann_1": ("de-DE-ConradNeural", "+8%", "+0Hz"),
-    "mann_2": ("de-DE-KillianNeural", "+10%", "+0Hz"),
-    "mann_tief": ("de-DE-ConradNeural", "+0%", "-14Hz"),
-    "frau_1": ("de-DE-KatjaNeural", "+10%", "+0Hz"),
-    "frau_2": ("de-DE-AmalaNeural", "+10%", "+0Hz"),
-    "kind": ("de-DE-AmalaNeural", "+12%", "+32Hz"),
-    "oma": ("de-DE-KatjaNeural", "-6%", "-10Hz"),
-    "erzaehler": ("de-DE-FlorianMultilingualNeural", "+10%", "+0Hz"),
+    "mann_1": ("de-DE-FlorianMultilingualNeural", 8, 0, "de-DE-ConradNeural"),
+    "mann_2": ("en-US-AndrewMultilingualNeural", 8, 0, "de-DE-KillianNeural"),
+    "mann_3": ("de-DE-KillianNeural", 8, 0, "de-DE-ConradNeural"),
+    "mann_tief": ("en-US-BrianMultilingualNeural", 4, -14, "de-DE-ConradNeural"),
+    "frau_1": ("de-DE-SeraphinaMultilingualNeural", 8, 0, "de-DE-KatjaNeural"),
+    "frau_2": ("en-US-AvaMultilingualNeural", 8, 0, "de-DE-AmalaNeural"),
+    "frau_3": ("en-US-EmmaMultilingualNeural", 8, 0, "de-DE-AmalaNeural"),
+    "kind": ("en-US-AvaMultilingualNeural", 10, 48, "de-DE-AmalaNeural"),
+    "oma": ("de-DE-KatjaNeural", -6, -12, "de-DE-KatjaNeural"),
+    "erzaehler": ("de-DE-ConradNeural", 10, 0, "de-DE-KillianNeural"),
 }
+# Betonung je Gefuehl: Tempo, Tonhoehe, Lautstaerke
+MOOD = {"neutral": (0, 0, 0), "froh": (4, 10, 5), "wuetend": (8, 6, 25), "traurig": (-12, -8, -8), "schock": (8, 18, 20),
+        "genervt": (-6, -6, 0), "aengstlich": (8, 12, -5), "frech": (-2, 4, 0)}
+SWAP = {"mann": ["mann_1", "mann_2", "mann_3", "mann_tief"], "frau": ["frau_1", "frau_2", "frau_3"]}
 COLORS = {
     "rot": (0.88, 0.22, 0.22), "blau": (0.20, 0.43, 0.85), "gruen": (0.20, 0.62, 0.38),
     "gelb": (0.97, 0.76, 0.18), "lila": (0.52, 0.32, 0.78), "orange": (0.95, 0.50, 0.16),
@@ -49,11 +56,17 @@ COLORS = {
     "grau": (0.55, 0.58, 0.63), "braun": (0.47, 0.30, 0.19), "blond": (0.95, 0.80, 0.42),
     "tuerkis": (0.15, 0.66, 0.68),
 }
-HAIR = ["kurz", "lang", "stachelig", "locken", "zopf", "dutt", "glatze"]
+HAIR = ["kurz", "lang", "stachelig", "locken", "zopf", "dutt", "glatze", "bob", "afro", "iro", "scheitel", "pony"]
+KINDS = ["mensch", "hund", "katze", "alien", "roboter", "zombie"]
+SKINS = {"mensch": (1, 1, 1), "hund": (0.80, 0.58, 0.38), "katze": (0.98, 0.72, 0.38), "alien": (0.62, 0.90, 0.52),
+         "roboter": (0.78, 0.83, 0.88), "zombie": (0.72, 0.84, 0.66)}
+TONES = [(1.0, 0.90, 0.80), (0.98, 0.84, 0.72), (0.93, 0.75, 0.60), (0.80, 0.60, 0.45), (0.60, 0.42, 0.31)]
+PATTERNS = ["uni", "uni", "streifen", "punkte", "kapuze", "hemd", "jacke", "ringel"]
 EXTRAS = ["keins", "brille", "sonnenbrille", "bart", "schnurrbart", "krawatte", "kappe", "krone", "schleife", "kochmuetze"]
 EMOTIONS = ["neutral", "froh", "wuetend", "traurig", "schock", "genervt", "aengstlich", "frech"]
 GESTURES = ["ruhig", "zeigen", "schulterzucken", "haende_hoch", "winken", "facepalm", "arme_verschraenkt", "denken"]
-PLACES = ["wohnzimmer", "kueche", "restaurant", "klassenzimmer", "buero", "strasse", "wald", "labor", "supermarkt", "schlafzimmer"]
+PLACES = ["wohnzimmer", "kueche", "restaurant", "klassenzimmer", "buero", "strasse", "wald", "labor", "supermarkt", "schlafzimmer",
+          "strand", "weltraum", "keller", "krankenhaus"]
 LIGHTS = {
     "normal": None, "warm": (1.0, 0.86, 0.68), "nacht": (0.72, 0.77, 1.0),
     "alarm": (1.0, 0.42, 0.40), "gruselig": (0.68, 0.86, 0.70), "gold": (1.0, 0.90, 0.55),
@@ -68,20 +81,56 @@ def pick(value, allowed, default):
     return v if v in allowed else default
 
 
+def variety(seed, c, kind):
+    """Gibt jeder Figur feste eigene Merkmale, damit keine zwei gleich aussehen."""
+    rnd = random.Random(seed)
+    if c["hair"] == "kurz":
+        c["hair"] = rnd.choice(["kurz", "scheitel", "pony"])
+    elif c["hair"] == "lang":
+        c["hair"] = rnd.choice(["lang", "bob"])
+    elif c["hair"] == "locken":
+        c["hair"] = rnd.choice(["locken", "afro"])
+    c["head"] = rnd.choice([(1, 1), (1.09, 0.94), (0.92, 1.08), (1.04, 1.03), (0.95, 0.97), (0.88, 1.02)])
+    c["build"] = rnd.choice([0.84, 0.92, 1.0, 1.08, 1.22])
+    c["size"] *= rnd.uniform(0.92, 1.06)
+    c["pattern"] = "uni" if c["extra"] in ("krawatte", "kochmuetze") else rnd.choice(PATTERNS)
+    c["accent"] = rnd.choice([(1, 1, 1), shade(c["outfit"], 0.62), shade(c["outfit"], 1.35), COLORS["gelb"], COLORS["schwarz"]])
+    c["pants"] = rnd.choice([(0.24, 0.26, 0.34), (0.22, 0.32, 0.52), (0.40, 0.31, 0.24), (0.34, 0.36, 0.38), (0.30, 0.22, 0.36)])
+    c["shoes"] = rnd.choice([(0.22, 0.22, 0.27), (0.85, 0.25, 0.25), (0.95, 0.95, 0.97), (0.45, 0.30, 0.20)])
+    if kind == "mensch":
+        c["skin"] = rnd.choice(TONES)
+    c["freckles"] = kind == "mensch" and rnd.random() < 0.25
+    c["brow"] = rnd.choice([8, 11, 15])
+
+
 def load_story():
     raw = json.loads(os.environ["PAYLOAD"])
     chars = {}
-    for i, c in enumerate((raw.get("characters") or [])[:5]):
+    listed = [c for c in raw.get("characters") or [] if str(c.get("id") or "").strip().lower() not in ("erzaehler", "erzähler")]
+    used = set()
+    for i, c in enumerate(listed[:5]):
         cid = str(c.get("id") or c.get("name") or f"f{i}").strip().lower()
+        col = pick(c.get("outfit_color"), COLORS, ["blau", "rot", "gruen", "lila", "orange"][i])
+        if col in used:
+            col = next(k for k in ("blau", "rot", "gruen", "gelb", "lila", "orange", "tuerkis") if k not in used)
+        used.add(col)
+        kind = pick(c.get("kind"), KINDS, "mensch")
         chars[cid] = {
-            "id": cid,
+            "id": cid, "kind": kind, "skin": SKINS[kind],
             "hair": pick(c.get("hair"), HAIR, HAIR[i % len(HAIR)]),
             "hair_color": COLORS[pick(c.get("hair_color"), COLORS, "braun")],
-            "outfit": COLORS[pick(c.get("outfit_color"), COLORS, ["blau", "rot", "gruen", "lila", "orange"][i])],
+            "outfit": COLORS[col],
             "extra": pick(c.get("extra"), EXTRAS, "keins"),
             "size": 0.70 if pick(c.get("size"), ["kind", "erwachsen"], "erwachsen") == "kind" else 1.0,
             "voice": pick(c.get("voice"), VOICES, ["mann_1", "frau_1", "mann_2", "frau_2", "kind"][i]),
         }
+        variety(f"{raw.get('headline')}-{cid}", chars[cid], kind)
+    taken = set()
+    for c in chars.values():  # jede Figur bekommt eine eigene Stimme
+        if c["voice"] in taken:
+            pool = SWAP.get(c["voice"].split("_")[0], [])
+            c["voice"] = next((v for v in pool if v not in taken), c["voice"])
+        taken.add(c["voice"])
     if not chars:
         raise SystemExit("Keine Figuren (characters) in den Daten")
     scenes = []
@@ -105,6 +154,7 @@ def load_story():
                 "emotion": pick(l.get("emotion"), EMOTIONS, "neutral"),
                 "gesture": pick(l.get("gesture"), GESTURES, "ruhig"),
                 "sound": pick(l.get("sound"), SOUNDS, "keins"),
+                "emoji": str(l.get("emoji") or "").strip(),
             })
         # Sprecher, die durch das 3er-Limit herausgefallen sind, wieder aufnehmen
         for l in lines:
@@ -124,26 +174,32 @@ def load_story():
 
 # ---------------------------------------------------------------- Sprache
 
-async def edge_say(text, voice, rate, pitch, path):
+_dead = set()
+
+
+async def edge_say(text, voice, rate, pitch, vol, path):
     import edge_tts
-    await edge_tts.Communicate(text, voice, rate=rate, pitch=pitch).save(path)
+    await edge_tts.Communicate(text, voice, rate=f"{rate:+d}%", pitch=f"{pitch:+d}Hz", volume=f"{vol:+d}%").save(path)
 
 
-def synth(text, voice_key, path):
-    voice, rate, pitch = VOICES[voice_key]
+def synth(text, voice_key, path, emotion="neutral"):
+    voice, rate, pitch, spare = VOICES[voice_key]
+    dr, dp, dv = MOOD[emotion]
     if TEST_VOICE:
         p = {"kind": "80", "frau_1": "62", "frau_2": "68", "oma": "50", "mann_tief": "15"}.get(voice_key, "35")
         run(["espeak-ng", "-v", "de", "-s", "175", "-p", p, "-w", path, text])
         return
-    for attempt in range(6):
-        v = voice if attempt < 4 else ("de-DE-KatjaNeural" if voice_key in ("frau_1", "frau_2", "kind", "oma") else "de-DE-ConradNeural")
+    for attempt in range(8):
+        v = spare if voice in _dead else voice
         try:
-            asyncio.run(edge_say(text, v, rate, pitch, path))
+            asyncio.run(edge_say(text, v, rate + dr, pitch + dp, dv, path))
             if os.path.getsize(path) > 1000:
                 return
         except Exception as e:
             print("Stimme fehlgeschlagen, neuer Versuch:", v, e, flush=True)
-        time.sleep(3 * (attempt + 1))
+        if attempt == 2:
+            _dead.add(voice)
+        time.sleep(2 * (attempt + 1))
     raise SystemExit("Die Sprachausgabe ist gerade nicht erreichbar")
 
 
@@ -530,6 +586,105 @@ def p_schlafzimmer(ctx):
     line(ctx, [(1030, 940), (1030, 1000)], 10)
 
 
+def p_strand(ctx):
+    p_himmel(ctx, (0.30, 0.68, 0.92), (0.96, 0.90, 0.74))
+    box(ctx, -200, 900, W + 400, 330, (0.16, 0.56, 0.74), 0)
+    for y in (960, 1030, 1110):
+        for x in range(-40, 1150, 170):
+            ctx.arc(x + (y % 90), y, 34, 0.15 * math.pi, 0.85 * math.pi)
+            rgb(ctx, (0.75, 0.92, 0.97))
+            ctx.set_line_width(7)
+            ctx.stroke()
+    box(ctx, -200, 1190, W + 400, 900, (0.96, 0.84, 0.58), 0)
+    line(ctx, [(170, 1300), (205, 640)], 26, (0.55, 0.38, 0.24))
+    for a in (-2.7, -2.1, -1.2, -0.5, 0.1):
+        ctx.save()
+        ctx.translate(205, 640)
+        ctx.rotate(a)
+        circ(ctx, 120, 0, 125, (0.22, 0.62, 0.36), 6, 30)
+        ctx.restore()
+    line(ctx, [(900, 1290), (900, 760)], 14)
+    ctx.new_sub_path()
+    ctx.arc(900, 860, 190, math.pi, 0)
+    ctx.close_path()
+    paint(ctx, COLORS["rot"], 8)
+    poly(ctx, [(840, 860), (960, 860), (900, 672)], (1, 1, 1), 6)
+
+
+def p_himmel(ctx, top, bottom):
+    g = cairo.LinearGradient(0, 0, 0, FLOOR)
+    g.add_color_stop_rgb(0, *top)
+    g.add_color_stop_rgb(1, *bottom)
+    ctx.set_source(g)
+    ctx.rectangle(-200, -200, W + 400, FLOOR + 200)
+    ctx.fill()
+    if NIGHT:
+        night_sky(ctx)
+    else:
+        circ(ctx, 760, 330, 80, (1, 0.92, 0.50), 0)
+
+
+def p_weltraum(ctx):
+    room(ctx, (0.34, 0.38, 0.54), (0.42, 0.46, 0.58), tiles=True)
+    box(ctx, 90, 330, 900, 560, (0.70, 0.74, 0.84), 90, 9)
+    ctx.save()
+    rrect(ctx, 130, 370, 820, 480, 60)
+    rgb(ctx, (0.05, 0.05, 0.14))
+    ctx.fill_preserve()
+    ctx.clip()
+    rnd = random.Random(6)
+    for _ in range(90):
+        circ(ctx, rnd.uniform(130, 950), rnd.uniform(370, 850), rnd.uniform(2, 5), (1, 1, 0.92), 0)
+    circ(ctx, 720, 760, 210, (0.24, 0.52, 0.86), 6)
+    circ(ctx, 660, 700, 74, (0.36, 0.72, 0.44), 0, 48)
+    circ(ctx, 800, 780, 60, (0.36, 0.72, 0.44), 0, 40)
+    circ(ctx, 300, 500, 58, (0.92, 0.60, 0.36), 6)
+    line(ctx, [(205, 520), (395, 480)], 12, (0.98, 0.84, 0.60))
+    ctx.restore()
+    rrect(ctx, 130, 370, 820, 480, 60)
+    paint(ctx, None, 8)
+    box(ctx, 60, 980, 960, 210, (0.56, 0.60, 0.72), 30)
+    cs = [COLORS[k] for k in ("rot", "gelb", "gruen", "tuerkis")]
+    for i in range(9):
+        circ(ctx, 130 + i * 102, 1040, 22, cs[i % 4], 5)
+        box(ctx, 104 + i * 102, 1096, 54, 40, cs[(i + 2) % 4], 8, 5)
+
+
+def p_keller(ctx):
+    room(ctx, (0.50, 0.46, 0.46), (0.40, 0.38, 0.38))
+    for y in range(20, 1200, 90):
+        for x in range(-100 + (y // 90 % 2) * 80, 1100, 160):
+            box(ctx, x, y, 152, 82, (0.56, 0.44, 0.40) if (x * 7 + y) % 5 else (0.62, 0.48, 0.42), 6, 4)
+    box(ctx, -40, 150, 1160, 46, (0.60, 0.64, 0.68), 20)
+    line(ctx, [(540, -100), (540, 330)], 6)
+    glow(ctx, 540, 380, 420, (1, 0.88, 0.5), 0.6)
+    circ(ctx, 540, 370, 36, (1, 0.94, 0.6))
+    box(ctx, 60, 900, 240, 330, (0.62, 0.44, 0.28), 4)
+    line(ctx, [(60, 900), (300, 1230)], 7)
+    line(ctx, [(300, 900), (60, 1230)], 7)
+    box(ctx, 90, 720, 190, 180, (0.76, 0.58, 0.38), 4)
+    box(ctx, 800, 640, 230, 590, (0.36, 0.26, 0.22), 6)
+    circ(ctx, 840, 950, 14, (0.9, 0.75, 0.3))
+
+
+def p_krankenhaus(ctx):
+    room(ctx, (0.82, 0.93, 0.93), (0.78, 0.84, 0.86), tiles=True)
+    window(ctx, 90, 410, 280, 340)
+    box(ctx, 470, 380, 150, 150, (1, 1, 1), 16)
+    box(ctx, 526, 402, 38, 106, COLORS["rot"], 4, 0)
+    box(ctx, 492, 436, 106, 38, COLORS["rot"], 4, 0)
+    box(ctx, 760, 460, 250, 190, (0.12, 0.18, 0.24), 14)
+    line(ctx, [(780, 560), (840, 560), (862, 500), (892, 610), (916, 560), (990, 560)], 7, (0.40, 0.95, 0.60))
+    line(ctx, [(885, 650), (885, 1230)], 14)
+    box(ctx, 90, 960, 620, 110, (1, 1, 1), 26)
+    box(ctx, 80, 1030, 640, 90, (0.42, 0.72, 0.84), 16)
+    box(ctx, 110, 900, 180, 90, (0.97, 0.97, 1), 30)
+    for x in (120, 680):
+        line(ctx, [(x, 1120), (x, 1220)], 14)
+        circ(ctx, x, 1222, 18, (0.3, 0.3, 0.35))
+    box(ctx, 56, 860, 30, 330, (0.7, 0.75, 0.8), 8)
+
+
 BG_SCALE = 1.35
 NIGHT = False
 _bg = {}
@@ -586,7 +741,22 @@ def limb(ctx, pts, lw, c):
 
 
 def draw_hair_back(ctx, c, R):
-    h, col = c["hair"], c["hair_color"]
+    h, col, k = c["hair"], c["hair_color"], c["kind"]
+    if k == "katze":
+        for s in (-1, 1):
+            poly(ctx, [(s * R * 0.92, -R * 0.35), (s * R * 0.86, -R * 1.42), (s * R * 0.18, -R * 0.92)], c["skin"], 10)
+            poly(ctx, [(s * R * 0.80, -R * 0.62), (s * R * 0.78, -R * 1.18), (s * R * 0.42, -R * 0.90)], COLORS["rosa"], 0)
+    if k == "alien":
+        for s in (-1, 1):
+            line(ctx, [(s * R * 0.35, -R * 0.9), (s * R * 0.62, -R * 1.5)], 10)
+            circ(ctx, s * R * 0.62, -R * 1.52, R * 0.14, COLORS["rosa"], 8)
+    if k == "roboter":
+        line(ctx, [(0, -R * 0.9), (0, -R * 1.42)], 10)
+        circ(ctx, 0, -R * 1.45, R * 0.15, COLORS["rot"], 8)
+        for s in (-1, 1):
+            box(ctx, s * R * 1.08 - R * 0.13, -R * 0.25, R * 0.26, R * 0.5, shade(c["skin"], 0.7), 8, 8)
+    if k not in ("mensch", "zombie"):
+        return
     if h == "lang":
         box(ctx, -R * 1.10, -R * 0.70, R * 2.20, R * 2.05, col, R * 0.7, 9)
     elif h == "locken":
@@ -596,10 +766,29 @@ def draw_hair_back(ctx, c, R):
         circ(ctx, -R * 1.12, R * 0.15, R * 0.26, col, 9, R * 0.66)
     elif h == "dutt":
         circ(ctx, 0, -R * 1.22, R * 0.40, col, 9)
+    elif h == "bob":
+        box(ctx, -R * 1.16, -R * 0.80, R * 2.32, R * 1.52, col, R * 0.6, 9)
+    elif h == "afro":
+        circ(ctx, 0, -R * 0.42, R * 1.38, col, 10, R * 1.22)
 
 
 def draw_hair_front(ctx, c, R):
-    h, col = c["hair"], c["hair_color"]
+    h, col, k = c["hair"], c["hair_color"], c["kind"]
+    if k == "hund":
+        for s in (-1, 1):
+            ctx.move_to(s * R * 0.52, -R * 0.90)
+            ctx.curve_to(s * R * 1.35, -R * 1.05, s * R * 1.42, R * 0.30, s * R * 1.10, R * 0.42)
+            ctx.curve_to(s * R * 0.86, R * 0.36, s * R * 0.98, -R * 0.45, s * R * 0.52, -R * 0.90)
+            ctx.close_path()
+            paint(ctx, shade(c["skin"], 0.62), 9)
+    if k not in ("mensch", "zombie"):
+        return
+    if h == "iro":
+        pts = [(-R * 0.30, -R * 0.90)]
+        for i in range(5):
+            pts += [(-R * 0.42 + i * R * 0.21, -R * 1.62 + abs(i - 2) * R * 0.10), (-R * 0.30 + i * R * 0.19, -R * 1.12)]
+        poly(ctx, pts + [(R * 0.32, -R * 0.90)], col, 9)
+        return
     if h == "glatze":
         line(ctx, [(-8, -R * 1.02), (-20, -R * 1.22)], 7)
         line(ctx, [(10, -R * 1.02), (20, -R * 1.20)], 7)
@@ -616,7 +805,13 @@ def draw_hair_front(ctx, c, R):
         return
     ctx.new_sub_path()
     ctx.arc(0, 0, R * 1.04, math.radians(196), math.radians(344))
-    if h == "kurz":
+    if h in ("pony", "bob"):
+        ctx.curve_to(R * 0.8, -R * 0.34, R * 0.4, -R * 0.40, 0, -R * 0.42)
+        ctx.curve_to(-R * 0.4, -R * 0.40, -R * 0.8, -R * 0.34, -R * 1.0, -R * 0.29)
+    elif h == "scheitel":
+        ctx.curve_to(R * 0.98, -R * 0.50, R * 0.72, -R * 0.62, R * 0.52, -R * 0.86)
+        ctx.curve_to(R * 0.20, -R * 0.42, -R * 0.5, -R * 0.38, -R * 1.0, -R * 0.29)
+    elif h == "kurz":
         ctx.curve_to(R * 0.7, -R * 0.62, R * 0.1, -R * 0.40, -R * 0.30, -R * 0.62)
         ctx.curve_to(-R * 0.55, -R * 0.60, -R * 0.8, -R * 0.45, -R * 1.0, -R * 0.29)
     else:
@@ -647,7 +842,7 @@ def draw_face(ctx, c, R, emo, mouth, blink, t, look):
                 ctx.save()
                 ctx.rectangle(x - R * 0.24, ey - R * 0.30, R * 0.48, R * 0.24)
                 ctx.clip()
-                circ(ctx, x, ey, R * 0.19, (0.93, 0.90, 0.88), 7, R * 0.23)
+                circ(ctx, x, ey, R * 0.19, shade(c["skin"], 0.90), 7, R * 0.23)
                 ctx.restore()
                 line(ctx, [(x - R * 0.19, ey - R * 0.06), (x + R * 0.19, ey - R * 0.06)], 7)
         if c["extra"] == "brille":
@@ -660,13 +855,32 @@ def draw_face(ctx, c, R, emo, mouth, blink, t, look):
     by = ey - R * 0.38
     for s in (-1, 1):
         o = outer - (0.16 if emo == "frech" and s == 1 else 0)
-        line(ctx, [(s * ex - s * R * 0.20 + lx, by + inner * R), (s * ex + s * R * 0.20 + lx, by + o * R)], 11)
+        line(ctx, [(s * ex - s * R * 0.20 + lx, by + inner * R), (s * ex + s * R * 0.20 + lx, by + o * R)], c["brow"])
+    k = c["kind"]
+    if k == "hund":
+        circ(ctx, lx, R * 0.42, R * 0.44, (0.97, 0.90, 0.80), 7, R * 0.36)
+        circ(ctx, lx * 1.4, R * 0.20, R * 0.15, INK, 0, R * 0.11)
+    elif k == "katze":
+        poly(ctx, [(lx - R * 0.09, R * 0.20), (lx + R * 0.09, R * 0.20), (lx, R * 0.31)], COLORS["rosa"], 6)
+        for s in (-1, 1):
+            for dy in (-0.05, 0.08):
+                line(ctx, [(s * R * 0.48 + lx, R * (0.32 + dy)), (s * R * 1.18, R * (0.24 + dy * 2.4))], 6)
+    elif k == "zombie":
+        line(ctx, [(R * 0.30, R * 0.30), (R * 0.72, R * 0.18)], 7, (0.30, 0.42, 0.30))
+        for i in range(4):
+            x = R * (0.36 + i * 0.10)
+            line(ctx, [(x, R * 0.20 - i * 3), (x + 4, R * 0.36 - i * 3)], 5, (0.30, 0.42, 0.30))
+    if c["freckles"]:
+        for s in (-1, 1):
+            for dx, dy in ((0.50, 0.22), (0.62, 0.28), (0.55, 0.34)):
+                circ(ctx, s * R * dx + lx, R * dy, 5, (0.86, 0.60, 0.42), 0)
     # Mund
     mx, my = lx * 1.2, R * 0.50
     if c["extra"] in ("bart",):
         ctx.new_sub_path()
-        ctx.arc(0, 0, R * 1.02, math.radians(12), math.radians(168))
-        ctx.curve_to(-R * 0.5, R * 0.18, R * 0.5, R * 0.18, R * 1.0, R * 0.21)
+        ctx.arc(0, 0, R * 1.02, math.radians(20), math.radians(160))
+        ctx.curve_to(-R * 0.7, R * 0.40, -R * 0.4, R * 0.26, 0, R * 0.28)
+        ctx.curve_to(R * 0.4, R * 0.26, R * 0.7, R * 0.40, R * 0.96, R * 0.35)
         ctx.close_path()
         paint(ctx, c["hair_color"], 8)
     if mouth > 0.10:
@@ -753,7 +967,7 @@ def arm_points(g, side, face, t, talking):
     if g == "schulterzucken":
         return [(side * 78, -515), (side * 175, -400), (side * 250, -505 + beat)]
     if g == "haende_hoch":
-        return [sh, (side * 205, -570), (side * 235, -760 + math.sin(t * 13 + side) * 20)]
+        return [sh, (side * 178, -590), (side * 196, -790 + math.sin(t * 13 + side) * 20)]
     if g == "winken" and lead:
         return [sh, (side * 190, -540), (side * (235 + math.sin(t * 12) * 42), -720)]
     if g == "facepalm" and lead:
@@ -765,6 +979,17 @@ def arm_points(g, side, face, t, talking):
     if talking and lead:
         return [sh, (side * 150, -395), (side * 210, -470 + beat * 1.6)]
     return [sh, (side * 128, -385), (side * (112 + sway * 0.4), -262 + sway)]
+
+
+def shading(ctx, x, y, r_, dark):
+    """Weiches Licht von links oben, Schatten rechts unten (nutzt den aktuellen Clip)."""
+    g = cairo.RadialGradient(x - r_ * 0.35, y - r_ * 0.40, r_ * 0.35, x - r_ * 0.10, y - r_ * 0.10, r_ * 1.25)
+    g.add_color_stop_rgba(0, 1, 1, 1, 0.20)
+    g.add_color_stop_rgba(0.45, 1, 1, 1, 0)
+    g.add_color_stop_rgba(0.62, 0.15, 0.05, 0.10, 0)
+    g.add_color_stop_rgba(1, 0.15, 0.05, 0.10, dark)
+    ctx.set_source(g)
+    ctx.paint()
 
 
 def draw_character(ctx, c, x, y, face, t, emo, gesture, mouth, talking, seed):
@@ -781,8 +1006,8 @@ def draw_character(ctx, c, x, y, face, t, emo, gesture, mouth, talking, seed):
     shake = math.sin(t * 45) * (4 if emo in ("aengstlich", "wuetend") else 0)
     # Beine
     for s in (-1, 1):
-        limb(ctx, [(s * 42, -250), (s * 52, -125), (s * 56, -14)], 13, (0.24, 0.26, 0.34))
-        circ(ctx, s * 56 + face * 16, -12, 44, (0.22, 0.22, 0.27), 7, 20)
+        limb(ctx, [(s * 42, -250), (s * 52, -125), (s * 56, -14)], 13, c["pants"])
+        circ(ctx, s * 56 + face * 16, -12, 44, c["shoes"], 7, 20)
     ctx.translate(shake, breath * 0.6 - hop)
     arms = [(s, arm_points(gesture, s, face, t + seed, talking)) for s in (-1, 1)]
     over = gesture in ("arme_verschraenkt", "facepalm", "denken")
@@ -790,20 +1015,58 @@ def draw_character(ctx, c, x, y, face, t, emo, gesture, mouth, talking, seed):
 
     def draw_arm(p):
         limb(ctx, p, 20, sleeve)
-        circ(ctx, p[2][0], p[2][1], 25, (1, 1, 1), 8)
+        circ(ctx, p[2][0], p[2][1], 25, c["skin"], 8)
 
     if not over:
         for s, p in arms:
             if s != face:
                 draw_arm(p)
     # Koerper
-    ctx.move_to(-84, -520)
-    ctx.curve_to(-60, -556, 60, -556, 84, -520)
-    ctx.curve_to(110, -430, 112, -320, 106, -236)
-    ctx.curve_to(60, -216, -60, -216, -106, -236)
-    ctx.curve_to(-112, -320, -110, -430, -84, -520)
-    ctx.close_path()
-    paint(ctx, c["outfit"], 10)
+    ctx.save()
+    ctx.scale(c["build"], 1)
+
+    def torso():
+        ctx.move_to(-84, -520)
+        ctx.curve_to(-60, -556, 60, -556, 84, -520)
+        ctx.curve_to(110, -430, 112, -320, 106, -236)
+        ctx.curve_to(60, -216, -60, -216, -106, -236)
+        ctx.curve_to(-112, -320, -110, -430, -84, -520)
+        ctx.close_path()
+
+    torso()
+    rgb(ctx, c["outfit"])
+    ctx.fill_preserve()
+    ctx.save()
+    ctx.clip()
+    pat, acc = c["pattern"], c["accent"]
+    if pat == "streifen":
+        for x in (-78, -26, 26, 78):
+            box(ctx, x - 9, -570, 18, 370, acc, 0, 0)
+    elif pat == "ringel":
+        for y in range(-510, -210, 64):
+            box(ctx, -130, y, 260, 28, acc, 0, 0)
+    elif pat == "punkte":
+        for iy, y in enumerate(range(-500, -210, 52)):
+            for x in range(-110, 130, 56):
+                circ(ctx, x + (28 if iy % 2 else 0), y, 10, acc, 0)
+    elif pat == "jacke":
+        poly(ctx, [(-34, -570), (34, -570), (46, -200), (-46, -200)], (0.97, 0.97, 0.97), 7)
+    shading(ctx, 0, -390, 175, 0.40)
+    ctx.restore()
+    torso()
+    paint(ctx, None, 10)
+    if pat == "hemd":
+        line(ctx, [(0, -500), (0, -226)], 6)
+        for y in (-470, -400, -330, -265):
+            circ(ctx, 12, y, 7, (1, 1, 1), 4)
+        poly(ctx, [(-44, -545), (0, -500), (-52, -478)], (1, 1, 1), 6)
+        poly(ctx, [(44, -545), (0, -500), (52, -478)], (1, 1, 1), 6)
+    elif pat == "kapuze":
+        rrect(ctx, -58, -350, 116, 74, 22)
+        paint(ctx, shade(c["outfit"], 0.88), 7)
+        for x in (-22, 22):
+            line(ctx, [(x, -520), (x, -440)], 7, (0.96, 0.96, 0.96))
+    ctx.restore()
     if c["extra"] == "krawatte":
         poly(ctx, [(-34, -545), (34, -545), (0, -500)], (1, 1, 1), 6)
         poly(ctx, [(-14, -512), (14, -512), (24, -370), (0, -335), (-24, -370)], COLORS["rot"] if c["outfit"] != COLORS["rot"] else COLORS["schwarz"], 6)
@@ -824,8 +1087,17 @@ def draw_character(ctx, c, x, y, face, t, emo, gesture, mouth, talking, seed):
     ctx.translate(0, -538 - R * 0.86 + breath * 0.5)
     tilt = {"traurig": 0.07, "frech": -0.07, "genervt": 0.04}.get(emo, 0) * face
     ctx.rotate(tilt + math.sin(t * 6 + seed) * (0.028 if talking else 0.008))
+    ctx.scale(*c["head"])
     draw_hair_back(ctx, c, R)
-    circ(ctx, 0, 0, R, (1, 1, 1), 11, R * 0.98)
+    if c["kind"] == "roboter":
+        box(ctx, -R, -R * 0.92, R * 2, R * 1.86, c["skin"], 34, 11)
+    else:
+        circ(ctx, 0, 0, R, c["skin"], 11, R * 0.98)
+        ctx.save()
+        ctx.arc(0, 0, R - 6, 0, 2 * math.pi)
+        ctx.clip()
+        shading(ctx, 0, 0, R, 0.30)
+        ctx.restore()
     draw_face(ctx, c, R, emo, mouth, ((t + seed * 1.7) % 3.4) < 0.12, t, face)
     if c["extra"] not in ("kappe",):
         draw_hair_front(ctx, c, R)
@@ -839,28 +1111,37 @@ def draw_character(ctx, c, x, y, face, t, emo, gesture, mouth, talking, seed):
 
 # ---------------------------------------------------------------- Untertitel
 
-def split_text(text, limit=38):
-    """Teilt erst an Satzzeichen, lange Teile dann in gleich grosse Haeppchen."""
+GLUE = set("""der die das den dem des ein eine einen einem einer eines mein meine meinen meinem meiner dein deine deinen
+sein seine seinen ihr ihre ihren unser unsere kein keine keinen und oder aber dass weil wenn als wie ob zu zum zur im in am an auf
+aus bei mit von vom für ohne um nach vor über unter durch gegen seit nur ganz sehr so nicht noch sich ich du er sie es wir man
+wirklich völlig einfach gerade der's""".split())
+
+
+def split_text(text, limit=36):
+    """Teilt an Satzzeichen, lange Teile an der Stelle, an der es sich am natuerlichsten liest."""
     clauses, cur = [], []
     for w in text.split():
         cur.append(w)
-        n = len(" ".join(cur))
-        if w[-1] in ".!?…:" or (w[-1] in ",;–" and n > 14):
+        if w[-1] in ".!?…:" or (w[-1] in ",;–" and len(" ".join(cur)) > 14):
             clauses.append(cur)
             cur = []
     if cur:
         clauses.append(cur)
     parts = []
+
+    def cut_clause(c):
+        full = " ".join(c)
+        if len(full) <= limit or len(c) < 4:
+            parts.append(full)
+            return
+        best = min(range(2, len(c) - 1), key=lambda k: abs(len(" ".join(c[:k])) - len(full) / 2)
+                   + (14 if c[k - 1].lower() in GLUE else 0) - (5 if c[k - 1][-1] == "," else 0)
+                   - (4 if c[k].lower() in ("und", "oder", "dass", "weil", "wenn", "als", "wie", "mit", "in", "auf", "für", "von") else 0))
+        cut_clause(c[:best])
+        cut_clause(c[best:])
+
     for c in clauses:
-        full = len(" ".join(c))
-        k = math.ceil(full / limit)
-        chunk = []
-        for w in c:
-            if chunk and k > 1 and len(" ".join(chunk + [w])) > full / k + 5:
-                parts.append(" ".join(chunk))
-                chunk = []
-            chunk.append(w)
-        parts.append(" ".join(chunk))
+        cut_clause(c)
     return parts
 
 
@@ -891,6 +1172,52 @@ def text_block(ctx, text, cy, size, fill, maxw=880, outline=20):
         rgb(ctx, fill)
         ctx.fill()
         y += size * 1.16
+
+
+_emoji = {}
+
+
+def emoji_surface(txt):
+    """Farbiges Emoji als Bild, None wenn es nicht darstellbar ist."""
+    if txt in _emoji:
+        return _emoji[txt]
+    surf = None
+    try:
+        path = subprocess.check_output(["fc-match", "-f", "%{file}", "Noto Color Emoji"]).decode()
+        im = Image.new("RGBA", (160, 160), (0, 0, 0, 0))
+        ImageDraw.Draw(im).text((80, 80), txt, font=ImageFont.truetype(path, 109), embedded_color=True, anchor="mm")
+        bb = im.getbbox()
+        if bb and bb[2] - bb[0] < 156 and bb[2] - bb[0] > 30:
+            im = im.crop(bb)
+            a = np.asarray(im).astype(np.float32)
+            a[:, :, :3] *= a[:, :, 3:4] / 255
+            a = a[:, :, [2, 1, 0, 3]].astype(np.uint8)
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, im.width, im.height)
+            np.ndarray((im.height, surf.get_stride() // 4, 4), np.uint8, surf.get_data())[:, :im.width] = a
+            surf.mark_dirty()
+    except Exception as e:
+        print("Emoji nicht darstellbar:", repr(txt), e)
+    _emoji[txt] = surf
+    return surf
+
+
+def draw_sticker(ctx, txt, x, y, age):
+    surf = emoji_surface(txt)
+    if surf is None or age < 0:
+        return
+    k = min(1, age / 0.22)
+    pop = 1 + 2.2 * (k - 1) ** 3 + 1.2 * (k - 1) ** 2  # federt kurz ueber
+    ctx.save()
+    ctx.translate(x, y + math.sin(age * 3) * 7)
+    ctx.rotate(math.sin(age * 2.3) * 0.06)
+    ctx.scale(max(0.01, pop), max(0.01, pop))
+    circ(ctx, 0, 0, 128, (1, 1, 1), 11)
+    z = 158 / max(surf.get_width(), surf.get_height())
+    ctx.scale(z, z)
+    ctx.set_source_surface(surf, -surf.get_width() / 2, -surf.get_height() / 2)
+    ctx.get_source().set_filter(cairo.FILTER_BEST)
+    ctx.paint()
+    ctx.restore()
 
 
 # ---------------------------------------------------------------- Musik und Geraeusche
@@ -983,7 +1310,7 @@ def build_timeline(story):
         for li, l in enumerate(sc["lines"]):
             vk = "erzaehler" if l["speaker"] == "erzaehler" else story["chars"][l["speaker"]]["voice"]
             path = f"{OUT}/v{n}." + ("wav" if TEST_VOICE else "mp3")
-            synth(l["text"], vk, path)
+            synth(l["text"], vk, path, l["emotion"])
             a = load_audio(path)
             d = len(a) / SR
             gap = 0.42 if li == len(sc["lines"]) - 1 else 0.16
@@ -1047,6 +1374,11 @@ def ease(u):
     return u * u * (3 - 2 * u)
 
 
+def crowd(c, ids):
+    """Zu dritt stehen die Figuren etwas kleiner, damit sie sich nicht verdecken."""
+    return dict(c, size=c["size"] * 0.88, build=min(c["build"], 1.08)) if len(ids) >= 3 else c
+
+
 def draw_frame(ctx, story, shot, t):
     sc = story["scenes"][shot["scene"]]
     line_, sp = shot["line"], shot["line"]["speaker"]
@@ -1054,8 +1386,8 @@ def draw_frame(ctx, story, shot, t):
     u = (t - shot["start"]) / max(0.01, shot["end"] - shot["start"])
     if shot["view"] == "close" and sp in pos:
         px, py = pos[sp]
-        s = story["chars"][sp]["size"]
-        zoom = (1.62 if s == 1 else 1.95) + 0.08 * ease(u)
+        s = crowd(story["chars"][sp], sc["ids"])["size"]
+        zoom = (1.64 if s > 0.8 else 1.98) + 0.08 * ease(u)
         fx, fy = px, py - 560 * s
         ty = 860
     elif shot["view"] == "group":
@@ -1093,10 +1425,10 @@ def draw_frame(ctx, story, shot, t):
             others = [pos[o][0] for o in sc["ids"] if o != cid]
             face = 1 if not others or sum(others) / len(others) > x else -1
             m = float(shot["env"][fi]) if talk else 0.0
-            draw_character(ctx, story["chars"][cid], x, y, face, t, line_["emotion"], line_["gesture"], m, talk, i * 2.1)
+            draw_character(ctx, crowd(story["chars"][cid], sc["ids"]), x, y, face, t, line_["emotion"], line_["gesture"], m, talk, i * 2.1)
         else:
             face = 1 if (pos[sp][0] if sp in pos else 540.1) > x else -1
-            draw_character(ctx, story["chars"][cid], x, y, face, t, react, "ruhig", 0, False, i * 2.1)
+            draw_character(ctx, crowd(story["chars"][cid], sc["ids"]), x, y, face, t, react, "ruhig", 0, False, i * 2.1)
     ctx.restore()
     tint = LIGHTS[sc["light"]]
     if tint:  # Figuren nur leicht einfaerben, der Hintergrund ist es schon
@@ -1128,6 +1460,13 @@ def draw_frame(ctx, story, shot, t):
             ctx.show_text(l)
         ctx.pop_group_to_source()
         ctx.paint_with_alpha(max(0, a))
+    if line_["emoji"] and (t > 2.9 or not story["headline"]):
+        first = shot["voice_at"] + 0.2
+        if t < shot["subs"][-1][1] + 0.3:
+            if shot["view"] == "close" and sp in pos:
+                draw_sticker(ctx, line_["emoji"], 880 if pos[sp][0] <= 540 else 200, 330, t - first)
+            else:
+                draw_sticker(ctx, line_["emoji"], 540, 360, t - first)
     for a, b, txt in shot["subs"]:
         if a <= t < b:
             col = (1, 1, 1) if sp == "erzaehler" else (1.0, 0.92, 0.35)
