@@ -20,7 +20,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 W, H, FPS, SR = 1080, 1920, 30, 44100
 OUT = "out"
-INK = (0.07, 0.07, 0.09)
+INK = (0.16, 0.10, 0.17)
 FONT = "Lato Black"
 TEST_VOICE = os.environ.get("TEST_VOICE") == "1"  # nur zum Testen ohne Internet
 os.makedirs(OUT, exist_ok=True)
@@ -183,6 +183,7 @@ def load_story():
     if scenes[-1]["lines"][-1]["sound"] == "keins":
         scenes[-1]["lines"][-1]["sound"] = "tusch"
     return {"headline": str(raw.get("headline") or "").strip(), "chars": chars, "scenes": scenes,
+            "accent": random.Random(str(raw.get("headline"))).choice([(1.0, 0.84, 0.16), (0.36, 0.92, 0.62), (0.30, 0.86, 1.0), (1.0, 0.56, 0.36), (1.0, 0.52, 0.76)]),
             "music": pick(raw.get("music"), ["lustig", "spannend", "gruselig", "ruhig"], "lustig")}
 
 
@@ -746,7 +747,7 @@ def smooth(pts, ctx):
 def limb(ctx, pts, lw, c):
     smooth(pts, ctx)
     rgb(ctx, INK)
-    ctx.set_line_width(lw + 14)
+    ctx.set_line_width(lw + 11)
     ctx.stroke()
     smooth(pts, ctx)
     rgb(ctx, c)
@@ -852,6 +853,7 @@ def draw_face(ctx, c, R, emo, mouth, blink, t, look):
             circ(ctx, x, ey, R * 0.18 * big, (1, 1, 1), 7, R * 0.22 * big)
             pr = R * (0.065 if emo in ("schock", "aengstlich") else 0.10)
             circ(ctx, x + look * R * 0.06, ey + (R * 0.05 if emo == "traurig" else 0), pr, INK, 0)
+            circ(ctx, x + look * R * 0.06 - pr * 0.35, ey - pr * 0.40, max(3, pr * 0.34), (1, 1, 1), 0)
             if emo in ("genervt", "frech"):
                 ctx.save()
                 ctx.rectangle(x - R * 0.24, ey - R * 0.30, R * 0.48, R * 0.24)
@@ -896,7 +898,8 @@ def draw_face(ctx, c, R, emo, mouth, blink, t, look):
         ctx.curve_to(-R * 0.7, R * 0.40, -R * 0.4, R * 0.26, 0, R * 0.28)
         ctx.curve_to(R * 0.4, R * 0.26, R * 0.7, R * 0.40, R * 0.96, R * 0.35)
         ctx.close_path()
-        paint(ctx, c["hair_color"], 8)
+        paint(ctx, c["hair_color"], 7)
+        circ(ctx, mx, my - R * 0.02, R * 0.36, c["skin"], 0, R * 0.25)
     if mouth > 0.10:
         w = R * (0.20 + 0.10 * (emo in ("froh", "wuetend")))
         h = R * (0.06 + 0.24 * mouth)
@@ -1068,7 +1071,7 @@ def draw_character(ctx, c, x, y, face, t, emo, gesture, mouth, talking, seed):
     shading(ctx, 0, -390, 175, 0.40)
     ctx.restore()
     torso()
-    paint(ctx, None, 10)
+    paint(ctx, None, 7)
     if pat == "hemd":
         line(ctx, [(0, -500), (0, -226)], 6)
         for y in (-470, -400, -330, -265):
@@ -1106,7 +1109,7 @@ def draw_character(ctx, c, x, y, face, t, emo, gesture, mouth, talking, seed):
     if c["kind"] == "roboter":
         box(ctx, -R, -R * 0.92, R * 2, R * 1.86, c["skin"], 34, 11)
     else:
-        circ(ctx, 0, 0, R, c["skin"], 11, R * 0.98)
+        circ(ctx, 0, 0, R, c["skin"], 8, R * 0.98)
         ctx.save()
         ctx.arc(0, 0, R - 6, 0, 2 * math.pi)
         ctx.clip()
@@ -1171,21 +1174,73 @@ def wrap(ctx, text, maxw):
     return lines + [cur]
 
 
-def text_block(ctx, text, cy, size, fill, maxw=880, outline=20):
+def text_block(ctx, text, cy, size, accent, progress, maxw=900):
+    """Untertitel: weisse Schrift mit weichem Schatten, das gesprochene Wort leuchtet farbig."""
     ctx.select_font_face(FONT)
     ctx.set_font_size(size)
     lines = wrap(ctx, text, maxw)
-    y = cy - (len(lines) - 1) * size * 0.58 + size * 0.35
+    total = sum(len(w) + 2 for w in text.split())
+    pos, y = 0, cy - (len(lines) - 1) * size * 0.58 + size * 0.35
+    space = ctx.text_extents("a a").x_advance - 2 * ctx.text_extents("a").x_advance
     for l in lines:
+        ws = l.split()
+        adv = [ctx.text_extents(w).x_advance for w in ws]
+        x = W / 2 - (sum(adv) + space * (len(ws) - 1)) / 2
+        spots = []
+        for w, a in zip(ws, adv):
+            active = pos / total <= progress < (pos + len(w) + 2) / total
+            spots.append((w, x, a, active))
+            pos += len(w) + 2
+            x += a + space
+        for layer in range(3):
+            for w, wx, a, active in spots:
+                ctx.save()
+                if active:
+                    ctx.translate(wx + a / 2, y - size * 0.35)
+                    ctx.scale(1.08, 1.08)
+                    ctx.translate(-wx - a / 2, -y + size * 0.35)
+                ctx.move_to(wx, y + (7 if layer == 0 else 0))
+                ctx.text_path(w)
+                if layer == 0:
+                    ctx.set_source_rgba(0, 0, 0, 0.45)
+                    ctx.set_line_width(24)
+                    ctx.stroke()
+                elif layer == 1:
+                    rgb(ctx, (0.08, 0.05, 0.10))
+                    ctx.set_line_width(17)
+                    ctx.stroke()
+                else:
+                    rgb(ctx, accent if active else (1, 1, 1))
+                    ctx.fill()
+                ctx.restore()
+        y += size * 1.18
+
+
+def title_card(ctx, text, t, accent):
+    """Titel: schraege Farbbalken pro Zeile, fliegen nacheinander herein."""
+    ctx.select_font_face(FONT)
+    size = 92 if len(text) <= 24 else 78
+    ctx.set_font_size(size)
+    ls = wrap(ctx, text.upper(), 800)
+    out = max(0, (t - 2.3) / 0.25)
+    for k, l in enumerate(ls):
+        u = min(1, max(0, (t - 0.05 - k * 0.08) / 0.22))
         e = ctx.text_extents(l)
-        ctx.move_to(W / 2 - e.width / 2 - e.x_bearing, y)
-        ctx.text_path(l)
-        rgb(ctx, (0, 0, 0))
-        ctx.set_line_width(outline)
-        ctx.stroke_preserve()
-        rgb(ctx, fill)
+        dx = (1 - u) ** 3 * -1100 + out ** 2 * 1200
+        ctx.save()
+        ctx.translate(W / 2 + dx, 190 + k * (size + 34))
+        ctx.rotate(-0.028)
+        w, h = e.x_advance + 64, size + 24
+        ctx.set_source_rgba(0, 0, 0, 0.35)
+        ctx.rectangle(-w / 2 + 10, -h / 2 + 12, w, h)
         ctx.fill()
-        y += size * 1.16
+        rgb(ctx, accent if k % 2 == 0 else (1, 1, 1))
+        ctx.rectangle(-w / 2, -h / 2, w, h)
+        ctx.fill()
+        rgb(ctx, (0.10, 0.06, 0.12))
+        ctx.move_to(-e.x_advance / 2, size * 0.35)
+        ctx.show_text(l)
+        ctx.restore()
 
 
 _emoji = {}
@@ -1464,22 +1519,23 @@ def draw_frame(ctx, story, shot, t):
     g.add_color_stop_rgba(1, 0, 0, 0, 0.42)
     ctx.set_source(g)
     ctx.paint()
-    # Titel in den ersten Sekunden
-    if story["headline"] and t < 2.8:
-        a = min(1, t / 0.18) if t < 2.5 else (2.8 - t) / 0.3
-        ctx.push_group()
-        ctx.select_font_face(FONT)
-        ctx.set_font_size(78)
-        ls = wrap(ctx, story["headline"], 780)
-        hh = len(ls) * 92 + 56
-        box(ctx, 110, 205, 860, hh, (1.0, 0.85, 0.20), 30, 10)
-        for k, l in enumerate(ls):
-            e = ctx.text_extents(l)
-            ctx.move_to(540 - e.width / 2 - e.x_bearing, 205 + 28 + 72 + k * 92)
-            rgb(ctx, INK)
-            ctx.show_text(l)
-        ctx.pop_group_to_source()
-        ctx.paint_with_alpha(max(0, a))
+    # Lichtstimmung: warmes Licht von oben, kuehlere Tiefe unten, schwebender Staub
+    ctx.save()
+    ctx.set_operator(cairo.OPERATOR_SOFT_LIGHT)
+    g = cairo.LinearGradient(0, 0, W * 0.4, H)
+    g.add_color_stop_rgba(0, 1.0, 0.88, 0.62, 0.55)
+    g.add_color_stop_rgba(0.5, 0.6, 0.5, 0.5, 0.0)
+    g.add_color_stop_rgba(1, 0.16, 0.10, 0.38, 0.60)
+    ctx.set_source(g)
+    ctx.paint()
+    ctx.restore()
+    for i in range(22):
+        px = (i * 197.3 + t * (9 + i % 5 * 5)) % W
+        py = (i * 331.7 - t * (14 + i % 4 * 7)) % 1500
+        glow(ctx, px, py, 5 + i % 4 * 3, (1, 0.97, 0.85), 0.22 + 0.16 * math.sin(t * 1.7 + i))
+    accent = story["accent"]
+    if story["headline"] and t < 2.6:
+        title_card(ctx, story["headline"], t, accent)
     if line_["emoji"] and (t > 2.9 or not story["headline"]):
         first = shot["voice_at"] + 0.2
         if t < shot["subs"][-1][1] + 0.3:
@@ -1489,9 +1545,7 @@ def draw_frame(ctx, story, shot, t):
                 draw_sticker(ctx, line_["emoji"], 540, 360, t - first)
     for a, b, txt in shot["subs"]:
         if a <= t < b:
-            col = (1, 1, 1) if sp == "erzaehler" else (1.0, 0.92, 0.35)
-            grow = 0.90 + 0.10 * min(1, (t - a) / 0.09)
-            text_block(ctx, txt, 1545, 74 * grow, col)
+            text_block(ctx, txt, 1530, 82 * (0.90 + 0.10 * min(1, (t - a) / 0.09)), accent, (t - a) / max(0.01, b - a))
 
 
 def main():
