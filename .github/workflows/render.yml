@@ -15,11 +15,11 @@ permissions:
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
-        run: |
+        run: 60
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core
           pip install edge-tts
