@@ -24,6 +24,6 @@ print("geladen", round(time.time() - t), "s", flush=True)
 S = json.load(open("story.json")); STYLE = S["style"]; P = [p.replace("{hero}", S["hero"]) for p in S["images"]]
 os.makedirs("bilder", exist_ok=True)
 t = time.time()
-r = subprocess.run([exe, "--diffusion-model", "m.gguf", "--llm", "llm.gguf", "--vae", "vae.st", "-p", (S["style_leer"] if idx in S.get("leer", []) else STYLE) + P[idx], "--cfg-scale", "1.0", "--steps", steps, "-W", "512", "-H", "912", "--diffusion-fa", "-t", "4", "-s", str(300 + idx), "-o", f"bilder/b{idx:02d}.png"], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+r = subprocess.run([exe, "--diffusion-model", "m.gguf", "--llm", "llm.gguf", "--vae", "vae.st", "-p", (S["style_leer"] if idx in S.get("leer", []) else STYLE) + P[idx], "--cfg-scale", "1.0", "--steps", steps, "-W", "512", "-H", "912", "--diffusion-fa", "-t", "4", "-s", str(700 + idx), "-o", f"bilder/b{idx:02d}.png"], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 print(r.stdout[-2500:]); print("FERTIG", model, idx, round(time.time() - t), "s", r.returncode)
 sys.exit(r.returncode)

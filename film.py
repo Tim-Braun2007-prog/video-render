@@ -192,13 +192,13 @@ def hud(ctx, t, items):
     """items: [(Name, Wert, warnen)]"""
     x = 64
     for name, val, warn in items:
-        ctx.select_font_face(FONT); ctx.set_font_size(50); w1 = ctx.text_extents(val).x_advance
-        ctx.set_font_size(23); w2 = ctx.text_extents(name).x_advance
+        ctx.select_font_face(FONT); ctx.set_font_size(58); w1 = ctx.text_extents(val).x_advance
+        ctx.set_font_size(26); w2 = ctx.text_extents(name).x_advance
         w = max(w1, w2) + 44
         pulse = 0.5 + 0.5 * math.sin(t * 9) if warn else 0
-        panel(ctx, x, 170, w, 112, (0.03 + 0.40 * pulse, 0.03, 0.05), 0.80)
-        text(ctx, name, x + 22, 200, 23, (0.72, 0.75, 0.80), 0)
-        text(ctx, val, x + 22, 246, 50, RED if warn else (1, 1, 1), 0)
+        panel(ctx, x, 170, w, 124, (0.03 + 0.40 * pulse, 0.03, 0.05), 0.80)
+        text(ctx, name, x + 22, 200, 26, (0.72, 0.75, 0.80), 0)
+        text(ctx, val, x + 22, 250, 58, RED if warn else (1, 1, 1), 0)
         x += w + 14
 
 
@@ -210,17 +210,17 @@ def caption(ctx, words, t, hot):
     ctx.select_font_face(FONT); size = 104
     ctx.set_font_size(size)
     full = [w[2].upper() for w in group]
-    width = sum(ctx.text_extents(w).x_advance for w in full) + 30 * (len(full) - 1)
+    width = sum(ctx.text_extents(w).x_advance for w in full) + 40 * (len(full) - 1)
     if width > 940:
         size *= 940 / width; ctx.set_font_size(size); width = 940
     x = W / 2 - width / 2
     for (a, b, raw), w in zip(group, full):
         adv = ctx.text_extents(w).x_advance
         if t >= a - 0.04:
-            pop = 1 + 0.22 * (1 - ease((t - a + 0.04) / 0.13))
+            pop = 1 + 0.10 * (1 - ease((t - a + 0.04) / 0.13))
             key = re.sub(r"\W", "", raw).lower() in hot
             text(ctx, w, x + adv / 2, 1275, size, ACC if key else (1, 1, 1), 0.5, 22, pop)
-        x += adv + 30 * size / 104
+        x += adv + 40 * size / 104
 
 
 def main(cfg_path, folder, out):
@@ -285,7 +285,7 @@ def main(cfg_path, folder, out):
     with wave.open(f"{TMP}/mix.wav", "wb") as f:
         f.setnchannels(1); f.setsampwidth(2); f.setframerate(SR); f.writeframes((np.clip(mix, -1, 1) * 32767).astype("<i2").tobytes())
     ff = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", f"{TMP}/mix.wav",
-                           "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "44100", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-maxrate", "6M", "-bufsize", "12M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+                           "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "44100", "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-maxrate", "4600k", "-bufsize", "9M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
                            "-movflags", "+faststart", "-shortest", out], stdin=subprocess.PIPE)
     ov = np.zeros((H, W, 4), np.uint8); surf = cairo.ImageSurface.create_for_data(ov, cairo.FORMAT_ARGB32, W, H); ctx = cairo.Context(surf); ctx.set_line_join(cairo.LINE_JOIN_ROUND)
     phase, q = 0.0, 0
