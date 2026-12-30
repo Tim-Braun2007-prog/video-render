@@ -1676,7 +1676,9 @@ def build_timeline(story):
             base = {"stage": stage, "action": action, "until": t + (max(d, 1.7) if action == "umfallen" else d), "scene": si, "line": l, "env": env, "voice_at": t,
                     "subs": [(t + edges[k], t + edges[k + 1] + (0.12 if k == len(parts) - 1 else 0), parts[k]) for k in range(len(parts))]}
             # Lange Zeilen in zwei Einstellungen teilen, damit oefter geschnitten wird
-            if end - start > 3.6 and len(parts) > 1:
+            if action in ("umfallen", "werfen", "wegrennen"):  # grosse Bewegungen ganz zeigen
+                shots.append(dict(base, start=start, end=end, view="wide"))
+            elif end - start > 3.6 and len(parts) > 1:
                 k = min(range(1, len(parts)), key=lambda q: abs(edges[q] - d / 2))
                 cut = t + edges[k]
                 shots.append(dict(base, start=start, end=cut, view="wide" if wide else ("mid" if moving else "close")))
@@ -1688,6 +1690,8 @@ def build_timeline(story):
             n += 1
             print(f"Zeile {n}: {d:.1f}s", flush=True)
     shots[-1]["end"] += 0.7
+    if shots[-1]["action"] == "umfallen":  # am Schluss liegen bleiben
+        shots[-1]["until"] = shots[-1]["end"] + 1
     return shots, voice_parts, sounds, shots[-1]["end"]
 
 
