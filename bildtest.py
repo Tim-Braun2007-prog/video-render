@@ -21,13 +21,9 @@ if model == "zimage":
 else:
     dl("leejet/FLUX.2-klein-4B-GGUF", r"Q4_0\.gguf$|Q4_K(_M)?\.gguf$", "m.gguf"); dl("Comfy-Org/flux2-klein-4B", r"vae.*\.safetensors$", "vae.st"); steps = "4"
 print("geladen", round(time.time() - t), "s", flush=True)
-STYLE = "Hand-drawn 2D cartoon illustration, thick clean black outlines, simple stick-figure people with big round white heads, small black dot eyes and thin black arms and legs, richly detailed painted background, dramatic cinematic lighting, vertical composition. "
-LEO = "Leo, a stick-figure young man with a big round white head, messy black hair and an orange hoodie, "
-P = [LEO + "stands alone on a rainy city street at night between dozens of completely frozen motionless stick-figure pedestrians, blue moonlight, one warm street lamp glowing on him, he looks around confused",
-     LEO + "seen from behind in the foreground, tiny, while an enormous shadowy monster with long arms and two glowing white eyes squeezes between tall apartment buildings at night, fog, green light, terrifying scale",
-     "Close-up of a yellow paper note taped to a dark blue front door, the hand of a stick figure in an orange sleeve reaches for it, flashlight beam, ominous mood"]
+S = json.load(open("story.json")); STYLE = S["style"]; P = [p.replace("{hero}", S["hero"]) for p in S["images"]]
 os.makedirs("bilder", exist_ok=True)
 t = time.time()
-r = subprocess.run([exe, "--diffusion-model", "m.gguf", "--llm", "llm.gguf", "--vae", "vae.st", "-p", STYLE + P[idx], "--cfg-scale", "1.0", "--steps", steps, "-W", "576", "-H", "1024", "--diffusion-fa", "-t", "4", "-s", "42", "-o", f"bilder/{model}_{idx}.png"], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+r = subprocess.run([exe, "--diffusion-model", "m.gguf", "--llm", "llm.gguf", "--vae", "vae.st", "-p", STYLE + P[idx], "--cfg-scale", "1.0", "--steps", steps, "-W", "512", "-H", "912", "--diffusion-fa", "-t", "4", "-s", str(100 + idx), "-o", f"bilder/b{idx:02d}.png"], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 print(r.stdout[-2500:]); print("FERTIG", model, idx, round(time.time() - t), "s", r.returncode)
 sys.exit(r.returncode)

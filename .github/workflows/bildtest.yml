@@ -9,13 +9,13 @@ jobs:
     timeout-minutes: 50
     strategy:
       fail-fast: false
-      matrix: {model: [zimage, klein], idx: [0, 1, 2]}
+      matrix: {idx: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]}
     steps:
       - uses: actions/checkout@v4
       - env: {GH_TOKEN: "${{ github.token }}"}
         run: |
           nproc; free -g | head -2; df -h . | tail -1
           sudo apt-get install -y -qq libgomp1 unzip > /dev/null
-          python3 bildtest.py ${{ matrix.model }} ${{ matrix.idx }}
-          gh release create bildtest --prerelease --title Bildtest --notes Test 2>/dev/null || true
-          gh release upload bildtest bilder/*.png --clobber
+          python3 bildtest.py klein ${{ matrix.idx }}
+          gh release create probe333 --prerelease --title Bildtest --notes Test 2>/dev/null || true
+          gh release upload probe333 bilder/*.png --clobber
