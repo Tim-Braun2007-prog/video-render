@@ -71,6 +71,8 @@ LIGHTS = {
     "normal": None, "warm": (1.0, 0.86, 0.68), "nacht": (0.72, 0.77, 1.0),
     "alarm": (1.0, 0.42, 0.40), "gruselig": (0.68, 0.86, 0.70), "gold": (1.0, 0.90, 0.55),
 }
+ACTIONS = ["huepfen", "naeherkommen", "zurueckweichen", "auf_und_ab", "umfallen", "tanzen", "schuetteln", "werfen", "geben",
+           "halten", "essen", "telefonieren", "zittern", "drehen", "stampfen", "wegrennen", "ducken", "stehen"]
 SOUNDS = ["keins", "boom", "ding", "plopp", "tusch"]
 
 
@@ -173,6 +175,7 @@ def load_story():
                 "gesture": pick(l.get("gesture"), GESTURES, "ruhig"),
                 "sound": pick(l.get("sound"), SOUNDS, "keins"),
                 "emoji": str(l.get("emoji") or "").strip(),
+                "action": pick(l.get("action"), ACTIONS, ""),
             })
         # Sprecher, die durch das 3er-Limit herausgefallen sind, wieder aufnehmen
         for l in lines:
@@ -1015,29 +1018,60 @@ def shading(ctx, x, y, r_, dark):
     ctx.paint()
 
 
-def draw_character(ctx, c, x, y, face, t, emo, gesture, mouth, talking, seed):
+def mix(a, b, w):
+    return [(p[0] + (q[0] - p[0]) * w, p[1] + (q[1] - p[1]) * w) for p, q in zip(a, b)]
+
+
+def draw_character(ctx, c, x, y, face, t, emo, gesture, mouth, talking, seed, a=None):
+    """a: aktuelle Bewegung, siehe pose()"""
     R = 142
+    a = a or {}
+    walk, speed = a.get("walk", 0.0), a.get("speed", 0.0)
     ctx.save()
     ctx.translate(x, y)
     ctx.scale(c["size"], c["size"])
     ctx.save()
     ctx.scale(1, 0.16)
-    glow(ctx, 0, 0, 230, (0, 0, 0), 0.5)
+    glow(ctx, a.get("rot", 0) * 330, 0, 230 * (1 - min(0.5, a.get("up", 0) / 400)), (0, 0, 0), 0.5)
     ctx.restore()
+    ctx.translate(0, -a.get("up", 0))
+    ctx.rotate(a.get("rot", 0) + a.get("lean", 0))
+    sq = a.get("squash", 0)
+    ctx.scale((1 + sq * 0.6) * a.get("spin", 1), 1 - sq)
     breath = math.sin(t * 2.4 + seed) * 5
     hop = abs(math.sin(t * 9)) * (9 if talking else 0)
     shake = math.sin(t * 45) * (4 if emo in ("aengstlich", "wuetend") else 0)
     # Beine
     for s in (-1, 1):
-        limb(ctx, [(s * 42, -250), (s * 52, -125), (s * 56, -14)], 13, c["pants"])
-        circ(ctx, s * 56 + face * 16, -12, 44, c["shoes"], 7, 20)
+        ph = walk + (0 if s > 0 else math.pi)
+        dx = math.sin(ph) * 88 * speed * a.get("dir", 1)
+        lift = max(0, math.cos(ph)) * 66 * speed + (a.get("stomp", 0) if s == face else 0)
+        foot = (s * 56 * (1 - 0.55 * speed) + dx, -14 - lift)
+        knee = (s * 52 * (1 - 0.4 * speed) + dx * 0.45 + a.get("dir", 1) * 34 * speed * (lift > 6), -128 - lift * 0.55)
+        limb(ctx, [(s * 42, -250), knee, foot], 13, c["pants"])
+        circ(ctx, foot[0] + face * 16, foot[1] + 2, 44, c["shoes"], 7, 20)
+    hop += abs(math.sin(walk)) * 20 * speed
     ctx.translate(shake, breath * 0.6 - hop)
-    arms = [(s, arm_points(gesture, s, face, t + seed, talking)) for s in (-1, 1)]
-    over = gesture in ("arme_verschraenkt", "facepalm", "denken")
+    arms = []
+    w = a.get("w", 1.0)
+    for s in (-1, 1):
+        rest = arm_points("ruhig", s, face, t + seed, False)
+        if speed > 0.05:  # Arme schwingen beim Gehen gegengleich
+            sw = math.sin(walk + (math.pi if s > 0 else 0)) * 95 * speed
+            rest = mix(rest, [(s * 78, -500), (s * 105 + sw * 0.5, -395), (s * 88 + sw + face * 20, -300 - abs(sw) * 0.35)], min(1, speed))
+        pts = mix(rest, arm_points(gesture, s, face, t + seed, talking), w)
+        if s in a.get("hands", {}):
+            hand, k = a["hands"][s]
+            goal = [(s * 78, -500), ((s * 78 + hand[0]) / 2 + s * 46, (-500 + hand[1]) / 2 + 34), hand]
+            pts = mix(pts, goal, k)
+        arms.append((s, pts))
+    over = (gesture in ("arme_verschraenkt", "facepalm", "denken") and w > 0.5) or a.get("front")
     sleeve = shade(c["outfit"], 0.88)
 
     def draw_arm(p):
         limb(ctx, p, 20, sleeve)
+        if a.get("prop") and p is arms[0 if face < 0 else 1][1]:
+            draw_prop(ctx, a["prop"], p[2][0] + face * 34, p[2][1] - 44, a.get("prop_size", 128), a.get("prop_rot", 0))
         circ(ctx, p[2][0], p[2][1], 25, c["skin"], 8)
 
     if not over:
@@ -1109,7 +1143,8 @@ def draw_character(ctx, c, x, y, face, t, emo, gesture, mouth, talking, seed):
     ctx.save()
     ctx.translate(0, -538 - R * 0.86 + breath * 0.5)
     tilt = {"traurig": 0.07, "frech": -0.07, "genervt": 0.04}.get(emo, 0) * face
-    ctx.rotate(tilt + math.sin(t * 6 + seed) * (0.028 if talking else 0.008))
+    ctx.rotate(tilt + math.sin(t * 6 + seed) * (0.045 if talking else 0.008) + a.get("head", 0))
+    ctx.translate(0, a.get("nod", 0))
     ctx.scale(*c["head"])
     draw_hair_back(ctx, c, R)
     if c["kind"] == "roboter":
@@ -1276,6 +1311,22 @@ def emoji_surface(txt):
     return surf
 
 
+def draw_prop(ctx, txt, x, y, size, rot=0.0):
+    """Gegenstand, den eine Figur in der Hand haelt oder wirft."""
+    surf = emoji_surface(txt)
+    if surf is None:
+        return
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.rotate(rot)
+    z = size / max(surf.get_width(), surf.get_height())
+    ctx.scale(z, z)
+    ctx.set_source_surface(surf, -surf.get_width() / 2, -surf.get_height() / 2)
+    ctx.get_source().set_filter(cairo.FILTER_GOOD)
+    ctx.paint()
+    ctx.restore()
+
+
 def draw_sticker(ctx, txt, x, y, age):
     surf = emoji_surface(txt)
     if surf is None or age < 0:
@@ -1350,6 +1401,9 @@ def make_sound(name):
     if name == "boom":
         t = np.arange(int(1.1 * SR)) / SR
         return np.sin(2 * np.pi * (42 * t + 22 * (1 - np.exp(-t * 9)))) * np.exp(-t * 4) * 0.9
+    if name == "bums":
+        t = np.arange(int(0.3 * SR)) / SR
+        return (np.sin(2 * np.pi * (70 * t + 14 * (1 - np.exp(-t * 30)))) + 0.25 * np.random.default_rng(2).normal(size=len(t)) * np.exp(-t * 60)) * np.exp(-t * 16) * 0.8
     if name == "ding":
         return tone(1318, 1.0, 5) * 0.35 + tone(2637, 1.0, 8) * 0.15
     if name == "plopp":
@@ -1375,11 +1429,213 @@ def positions(ids, chars):
     return {cid: (xs[i], 1450 - (30 if n >= 3 and i == 1 else 0)) for i, cid in enumerate(ids)}
 
 
+AUTO = {
+    "wuetend": ["naeherkommen", "stampfen", "auf_und_ab", "schuetteln"], "froh": ["huepfen", "tanzen", "naeherkommen"],
+    "schock": ["huepfen", "zurueckweichen", "umfallen"], "traurig": ["zurueckweichen", "auf_und_ab"],
+    "genervt": ["auf_und_ab", "zurueckweichen", "stampfen"], "aengstlich": ["zittern", "zurueckweichen", "ducken"],
+    "frech": ["naeherkommen", "auf_und_ab", "drehen"], "neutral": ["auf_und_ab", "naeherkommen", "stehen"],
+}
+MARGIN = 150
+
+
+class Stage:
+    """Merkt sich, wo jede Figur einer Szene steht, und plant ihre Wege."""
+
+    def __init__(self, sc, chars, start, rnd, first):
+        lead = next((l["speaker"] for l in sc["lines"] if l["speaker"] in sc["ids"]), sc["ids"][0])
+        self.ids, self.rnd, self.moves = sc["ids"], rnd, {i: [] for i in sc["ids"]}
+        spots = positions(sc["ids"], chars)
+        self.x = {i: spots[i][0] for i in sc["ids"]}
+        self.y = {i: spots[i][1] for i in sc["ids"]}
+        for k, i in enumerate(sc["ids"]):  # Auftritt von der Seite
+            if first and i == lead:
+                continue
+            off = -260 if self.x[i] < 540 else W + 260
+            late = 0 if i == lead else 0.2 + k * 0.12
+            self.moves[i].append((start - 0.35 + late, start + 0.45 + late, off, self.x[i]))
+
+    def go(self, i, t0, t1, x):
+        x = min(max(x, MARGIN), W - MARGIN)
+        if abs(x - self.x[i]) > 25 and t1 - t0 > 0.15:
+            self.moves[i].append((t0, t1, self.x[i], x))
+            self.x[i] = x
+
+    def target(self, i):
+        rest = [o for o in self.ids if o != i]
+        return min(rest, key=lambda o: abs(self.x[o] - self.x[i])) if rest else None
+
+    def act(self, l, t, d):
+        """Plant die Bewegung zu einer gesprochenen Zeile und gibt die Aktion zurueck."""
+        i = l["speaker"]
+        if i not in self.x:
+            return "stehen"
+        action = l["action"] or self.rnd.choice(AUTO[l["emotion"]])
+        if l["emoji"] and not l["action"] and self.rnd.random() < 0.6:
+            action = "halten"
+        if action == "wegrennen" and d < 1.0:
+            action = "huepfen"
+        o = self.target(i)
+        side = 1 if o is None or self.x[o] > self.x[i] else -1
+        dist = abs(self.x[o] - self.x[i]) if o else 999
+        if action in ("schuetteln", "geben", "naeherkommen") and o:
+            near = 235 if action != "naeherkommen" else 290
+            if dist > near:
+                self.go(i, t, t + min(0.7, d * 0.6), self.x[o] - side * near)
+            if action == "naeherkommen" and self.x[o] * side < (W if side > 0 else 0) * side - 170:
+                self.go(o, t + 0.35, t + 0.95, self.x[o] + side * 110)
+        elif action == "zurueckweichen":
+            self.go(i, t + 0.05, t + 0.75, self.x[i] - side * 210)
+        elif action == "auf_und_ab":
+            away = self.x[i] - side * 230
+            if MARGIN < away < W - MARGIN and d > 1.7:
+                back = self.x[i]
+                self.go(i, t, t + d * 0.45, away)
+                self.go(i, t + d * 0.52, t + d, back)
+            else:
+                self.go(i, t, t + min(1.3, d), self.x[i] + side * max(0, dist - 300) * 0.8 if dist > 380 else away)
+        elif action == "wegrennen":
+            home = self.x[i]
+            off = -300 if side > 0 else W + 300
+            self.moves[i].append((t + d * 0.55, t + d + 0.1, home, off))
+            self.moves[i].append((t + d + 0.7, t + d + 1.5, off, home))
+        elif dist < 260 and o:  # wieder etwas Abstand
+            self.go(i, t, t + 0.6, self.x[i] - side * 170)
+        return action
+
+    def where(self, i, t):
+        """Position, Tempo, Schrittphase und Laufrichtung einer Figur zum Zeitpunkt t"""
+        x, walked = None, 0.0
+        for t0, t1, a, b in self.moves[i]:
+            if t < t0:
+                if x is None:
+                    x = a
+                break
+            u = min(1.0, (t - t0) / (t1 - t0))
+            e = u * u * (3 - 2 * u)
+            x = a + (b - a) * e
+            walked += abs(b - a) * e
+            if u < 1:
+                pace = abs(b - a) / (t1 - t0)
+                k = min(1.0, min(u, 1 - u) * 7) * min(1.25, 0.55 + pace / 900)
+                return x, k, walked / 62.0, 1 if b > a else -1
+        return (self.x[i] if x is None else x), 0.0, walked / 62.0, 1
+
+
+def pose(action, l, u, left, face, talking, t):
+    """Koerperhaltung waehrend einer Aktion. u: Sekunden seit Beginn, left: Sekunden bis zum Ende."""
+    a = {"w": min(ease(min(1, max(0, u + 0.05) / 0.20)), ease(min(1, max(0, left + 0.15) / 0.20)))}
+    inn = ease(min(1, max(0, u) / 0.22)) * ease(min(1, max(0, left + 0.1) / 0.22))
+    a["lean"] = {"wuetend": 0.09, "schock": -0.10, "froh": 0.0, "traurig": 0.05, "genervt": -0.05, "aengstlich": -0.09, "frech": 0.06}.get(l["emotion"], 0.02) * face * inn
+    if talking:
+        a["lean"] += math.sin(t * 4.3) * 0.025
+    prop = l["emoji"] or ""
+    lead = face
+    if action == "huepfen":
+        k = max(0, 1.5 - u) / 1.5
+        j = abs(math.sin(u * 6.4))
+        a["up"], a["squash"] = j * 150 * (k > 0) * min(1, k * 2), (0.16 * (1 - j) if u < 1.4 else 0)
+    elif action == "tanzen":
+        a["lean"] += math.sin(u * 7) * 0.16 * inn
+        a["up"] = abs(math.sin(u * 7)) * 46 * inn
+        a["hands"] = {q: ((q * (170 + 40 * math.sin(u * 7)), -640 - 130 * math.sin(u * 7 + q * 1.6)), inn) for q in (-1, 1)}
+        a["head"] = math.sin(u * 7 + 0.6) * 0.14 * inn
+    elif action == "umfallen":
+        fall = min(1, max(0, u - 0.15) / 0.38)
+        rise = ease(min(1, max(0, 0.35 - left) / 0.35))
+        bounce = 0.07 * math.sin(max(0, u - 0.53) * 16) * math.exp(-max(0, u - 0.53) * 6) if u > 0.53 else 0
+        a["rot"] = -face * (1.40 * fall * fall * (1 - rise) - bounce)
+        a["hands"] = {q: ((q * 210, -650 + 40 * math.sin(t * 15)), min(1, u * 4) * (1 - rise)) for q in (-1, 1)}
+        a["up"] = 40 * fall * (1 - rise)
+    elif action == "zittern":
+        a["rot"] = math.sin(t * 55) * 0.022 * inn
+        a["squash"] = 0.05 * inn
+        a["hands"] = {q: ((q * 62 + math.sin(t * 48) * 6, -560), inn) for q in (-1, 1)}
+        a["front"] = True
+    elif action == "ducken":
+        a["squash"] = 0.26 * inn
+        a["hands"] = {q: ((q * 95, -800), inn) for q in (-1, 1)}
+        a["front"] = True
+    elif action == "drehen":
+        k = min(1, max(0, u) / 0.7)
+        a["spin"] = math.cos(2 * math.pi * ease(k)) if k < 1 else 1
+        if abs(a["spin"]) < 0.08:
+            a["spin"] = 0.08
+        a["up"] = math.sin(math.pi * k) * 60
+    elif action == "stampfen":
+        k = (u * 2.6) % 1
+        a["stomp"] = max(0, math.sin(k * math.pi)) * 95 * inn
+        a["squash"] = 0.07 * (k > 0.85) * inn
+        a["hands"] = {q: ((q * 150, -330 - 60 * math.sin(u * 16)), inn) for q in (-1, 1)}
+    elif action == "schuetteln":
+        k = inn * (u > 0.45)
+        a["hands"] = {lead: ((lead * 235 + math.sin(t * 26) * 26, -470), k), -lead: ((lead * 190 + math.sin(t * 26) * 26, -430), k)}
+        a["lean"] += (0.10 + math.sin(t * 26) * 0.03) * face * k
+        a["front"] = k > 0.5
+    elif action == "werfen":
+        wind = ease(min(1, u / 0.35)) if u < 0.35 else max(0, 1 - (u - 0.35) / 0.12)
+        done = u > 0.42
+        a["hands"] = {lead: ((lead * (70 - 230 * wind) if not done else lead * 290, -690 if not done else -470), 1 if u < 0.9 else max(0, 1 - (u - 0.9) / 0.2))}
+        a["lean"] += (-0.13 * wind + (0.17 if 0.42 < u < 0.8 else 0)) * face
+        a["prop"] = prop or "📦"
+        if done:
+            a["prop"] = ""
+    elif action == "essen":
+        k = 0.5 + 0.5 * math.sin(u * 6)
+        a["hands"] = {lead: ((lead * (70 + 80 * (1 - k)), -590 + 120 * (1 - k)), inn)}
+        a["prop"], a["front"], a["head"] = prop or "🍔", True, 0.05 * k * face
+    elif action == "telefonieren":
+        a["hands"] = {lead: ((lead * 128, -655), inn)}
+        a["prop"], a["front"], a["prop_size"] = "📱", True, 96
+    elif action in ("halten", "geben"):
+        sway = math.sin(u * 5) * 26
+        a["hands"] = {lead: ((lead * (225 + sway * 0.4), -500 + sway), inn)}
+        a["prop"], a["prop_rot"] = prop, math.sin(u * 5) * 0.16
+        a["prop_size"] = 150
+    if prop and not a.get("prop") and action not in ("werfen", "zittern", "ducken", "schuetteln", "tanzen", "umfallen", "stampfen"):
+        a.setdefault("hands", {})[-lead if action == "xx" else lead] = ((lead * (205 + 12 * math.sin(u * 5)), -480 + 20 * math.sin(u * 5)), inn)
+        a["prop"] = prop
+    if left < -0.12 or u < 0:
+        a["prop"] = ""
+    return a
+
+
+def reaction(action, l, u, left, face, t, seed):
+    """Wie die zuhoerende Figur auf das Gesagte reagiert (face: Richtung zum Sprecher)."""
+    a = {"w": 1.0, "head": 0.0}
+    if action == "schuetteln" and u > 0.45 and left > 0:
+        a["lean"], a["head"] = math.sin(t * 26) * 0.13, math.sin(t * 26 + 1) * 0.22
+        a["hands"] = {q: ((q * 175, -600 + 45 * math.sin(t * 26 + q)), 1.0) for q in (-1, 1)}
+    elif action == "werfen" and 0.72 < u < 1.35:
+        k = math.sin((u - 0.72) / 0.63 * math.pi)
+        a["lean"], a["head"] = -0.20 * face * k, -0.25 * face * k
+        a["hands"] = {q: ((q * 150, -700), k) for q in (-1, 1)}
+    elif action == "geben" and u > 0.6:
+        k = ease(min(1, (u - 0.6) / 0.25))
+        a["hands"] = {face: ((face * 215, -480), k)}
+    elif l["emotion"] == "wuetend":
+        a["lean"] = -0.08 * face
+        a["hands"] = {q: ((q * 135, -560), 0.8) for q in (-1, 1)} if (seed * 10 + int(t / 3)) % 2 < 1 else {}
+    elif l["emotion"] == "froh":
+        a["up"] = abs(math.sin(t * 6 + seed)) * 20
+    elif action in ("umfallen", "huepfen") and 0.5 < u < 1.1:
+        a["up"] = math.sin((u - 0.5) / 0.6 * math.pi) * 55
+    else:  # nicken oder den Kopf schuetteln
+        beat = math.sin(t * 1.3 + seed * 2)
+        if beat > 0.35:
+            a["nod"] = math.sin(t * 11) * 9
+        elif beat < -0.55:
+            a["head"] = math.sin(t * 13) * 0.09
+        a["lean"] = 0.03 * face * math.sin(t * 0.9 + seed)
+    return a
+
+
 def build_timeline(story):
     """Vertont alle Zeilen und legt Kameraeinstellungen fest."""
     t, shots, voice_parts, sounds = 0.12, [], [], [(0.0, "wisch"), (0.0, "boom")]
     n = 0
+    rnd = random.Random(story["headline"])
     for si, sc in enumerate(story["scenes"]):
+        stage = Stage(sc, story["chars"], t, rnd, si == 0)
         if si > 0:
             sounds.append((t - 0.12, "wisch"))
         for li, l in enumerate(sc["lines"]):
@@ -1405,17 +1661,29 @@ def build_timeline(story):
                 wide = l["speaker"] == "erzaehler"
             else:
                 wide = li == 0 or l["speaker"] == "erzaehler"
-            base = {"scene": si, "line": l, "env": env, "voice_at": t,
+            action = stage.act(l, t, d)
+            for at, name in {"huepfen": [(0.45, "plopp"), (0.95, "plopp")], "umfallen": [(0.55, "bums")], "werfen": [(0.42, "wisch"), (0.78, "bums")],
+                             "stampfen": [(0.36, "bums"), (0.75, "bums"), (1.13, "bums")], "wegrennen": [(d * 0.6, "wisch")], "drehen": [(0.1, "wisch")]}.get(action, []):
+                if at < d + 0.2:
+                    sounds.append((t + at, name))
+            if action == "umfallen":
+                gap = max(gap, 1.9 - d)
+                end = t + d + gap
+            if action == "wegrennen":
+                gap = max(gap, 0.35)
+                end = t + d + gap
+            moving = action in ("auf_und_ab", "zurueckweichen", "naeherkommen", "umfallen", "wegrennen", "werfen", "geben", "schuetteln", "tanzen", "huepfen")
+            base = {"stage": stage, "action": action, "until": t + (max(d, 1.7) if action == "umfallen" else d), "scene": si, "line": l, "env": env, "voice_at": t,
                     "subs": [(t + edges[k], t + edges[k + 1] + (0.12 if k == len(parts) - 1 else 0), parts[k]) for k in range(len(parts))]}
             # Lange Zeilen in zwei Einstellungen teilen, damit oefter geschnitten wird
             if end - start > 3.6 and len(parts) > 1:
                 k = min(range(1, len(parts)), key=lambda q: abs(edges[q] - d / 2))
                 cut = t + edges[k]
-                shots.append(dict(base, start=start, end=cut, view="wide" if wide else "close"))
-                other = "close" if wide and l["speaker"] != "erzaehler" else ("wide" if not wide else "group")
+                shots.append(dict(base, start=start, end=cut, view="wide" if wide else ("mid" if moving else "close")))
+                other = "close" if (wide or moving) and l["speaker"] != "erzaehler" else ("mid" if not wide else "group")
                 shots.append(dict(base, start=cut, end=end, view=other))
             else:
-                shots.append(dict(base, start=start, end=end, view="wide" if wide else "close"))
+                shots.append(dict(base, start=start, end=end, view="wide" if wide or action in ("wegrennen", "umfallen", "werfen") else ("mid" if moving else "close")))
             t = end
             n += 1
             print(f"Zeile {n}: {d:.1f}s", flush=True)
@@ -1459,19 +1727,27 @@ def crowd(c, ids):
 
 def draw_frame(ctx, story, shot, t):
     sc = story["scenes"][shot["scene"]]
-    line_, sp = shot["line"], shot["line"]["speaker"]
-    pos = positions(sc["ids"], story["chars"])
+    line_, sp, stage, action = shot["line"], shot["line"]["speaker"], shot["stage"], shot["action"]
+    now = {i: stage.where(i, t) for i in sc["ids"]}
+    pos = {i: (now[i][0], stage.y[i]) for i in sc["ids"]}
     u = (t - shot["start"]) / max(0.01, shot["end"] - shot["start"])
-    if shot["view"] == "close" and sp in pos:
+    since, left = t - shot["voice_at"], shot["until"] - t
+    if shot["view"] in ("close", "mid") and sp in pos:
         px, py = pos[sp]
         s = crowd(story["chars"][sp], sc["ids"])["size"]
-        zoom = (1.64 if s > 0.8 else 1.98) + 0.08 * ease(u)
-        fx, fy = px, py - 560 * s
-        ty = 860
+        px = min(max(px, 60), W - 60)
+        if shot["view"] == "close":
+            zoom, ty = (1.60 if s > 0.8 else 1.92) + 0.08 * ease(u), 860
+            fx, fy = px, py - 560 * s
+        else:
+            zoom, ty = 1.26 + 0.05 * ease(u), 930
+            fx, fy = px * 0.72 + 540 * 0.28, py - 430 * s
     elif shot["view"] == "group":
-        zoom, fx, fy, ty = 1.16 + 0.04 * u, 540, 1010, 960
+        zoom, fx, fy, ty = 1.12 + 0.04 * u, 540, 1010, 960
     else:
-        zoom, fx, fy, ty = (1.16 if len(sc["ids"]) < 3 else 1.05) + 0.05 * u, 540, 1040, 985
+        zoom, fx, fy, ty = (1.12 if len(sc["ids"]) < 3 else 1.04) + 0.05 * u, 540, 1040, 985
+    if action == "stampfen" and 0 < since < 1.6 and (since * 2.6) % 1 > 0.88:
+        fy += 10
     if t < 0.45:  # Knall-Zoom ganz am Anfang
         zoom *= 1 + 0.45 * (1 - t / 0.45) ** 3
         fx += math.sin(t * 80) * 14 * (1 - t / 0.45)
@@ -1499,17 +1775,38 @@ def draw_frame(ctx, story, shot, t):
     talk = 0 <= fi < len(shot["env"])
     react = {"wuetend": "aengstlich", "schock": "schock", "traurig": "traurig", "froh": "froh", "aengstlich": "aengstlich", "frech": "genervt"}.get(line_["emotion"], "neutral")
     order = sorted(sc["ids"], key=lambda i: (i == sp, pos[i][1]))
+    near = min((o for o in sc["ids"] if o != sp), key=lambda o: abs(pos[o][0] - pos[sp][0]), default=None) if sp in pos else None
     for cid in order:
         x, y = pos[cid]
+        _, speed, walk, direction = now[cid]
         i = sc["ids"].index(cid)
+        body = crowd(story["chars"][cid], sc["ids"])
         if cid == sp:
-            others = [pos[o][0] for o in sc["ids"] if o != cid]
-            face = 1 if not others or sum(others) / len(others) > x else -1
-            m = float(shot["env"][fi]) if talk else 0.0
-            draw_character(ctx, crowd(story["chars"][cid], sc["ids"]), x, y, face, t, line_["emotion"], line_["gesture"], m, talk, i * 2.1)
+            face = 1 if near is None or pos[near][0] > x else -1
+            a = pose(action, line_, since, left, face, talk, t)
+            emo, gest, m = line_["emotion"], line_["gesture"], float(shot["env"][fi]) if talk else 0.0
+            if gest == "ruhig" and since > 1.3:
+                gest = ("schulterzucken", "zeigen", "ruhig")[int(since / 1.3) % 3]
         else:
             face = 1 if (pos[sp][0] if sp in pos else 540.1) > x else -1
-            draw_character(ctx, crowd(story["chars"][cid], sc["ids"]), x, y, face, t, react, "ruhig", 0, False, i * 2.1)
+            a = reaction(action, line_, since, left, face, t, i) if cid == near or action not in ("schuetteln", "werfen", "geben") else {"w": 1.0}
+            emo, gest, m = react, "ruhig", 0.0
+        if speed > 0.05:
+            if speed > 0.35 and action != "zurueckweichen" and not (cid != sp and action == "naeherkommen"):
+                face = direction
+            a.update(walk=walk, speed=speed, dir=direction, lean=a.get("lean", 0) * 0.4 + direction * 0.10 * speed)
+            if a.get("prop") == "" or not a.get("prop"):
+                a["w"] = a.get("w", 1) * 0.35
+        draw_character(ctx, body, x, y, face, t, emo, gest, m, cid == sp and talk, i * 2.1, a)
+    if near and action == "werfen" and 0.42 <= since < 1.5:  # Flugbahn
+        (x0, y0), (x1, y1) = pos[sp], pos[near]
+        k = min(1, (since - 0.42) / 0.34)
+        d_ = 1 if x1 > x0 else -1
+        if since < 0.76:
+            draw_prop(ctx, line_["emoji"] or "📦", x0 + d_ * 250 + (x1 - d_ * 60 - x0 - d_ * 250) * k, y0 - 560 - 170 * math.sin(k * math.pi) - 90 * k, 150, since * 14)
+        else:
+            q = since - 0.76
+            draw_prop(ctx, line_["emoji"] or "📦", x1 - d_ * (60 + 190 * q), min(y1 - 20, y1 - 650 - 330 * q + 1900 * q * q), 150, since * 9)
     ctx.restore()
     tint = LIGHTS[sc["light"]]
     if tint:  # Figuren nur leicht einfaerben, der Hintergrund ist es schon
@@ -1542,13 +1839,8 @@ def draw_frame(ctx, story, shot, t):
     accent = story["accent"]
     if story["headline"] and t < 2.6:
         title_card(ctx, story["headline"], t, accent)
-    if line_["emoji"] and (t > 2.9 or not story["headline"]):
-        first = shot["voice_at"] + 0.2
-        if t < shot["subs"][-1][1] + 0.3:
-            if shot["view"] == "close" and sp in pos:
-                draw_sticker(ctx, line_["emoji"], 880 if pos[sp][0] <= 540 else 200, 330, t - first)
-            else:
-                draw_sticker(ctx, line_["emoji"], 540, 360, t - first)
+    if line_["emoji"] and sp not in pos and t > 2.9:
+        draw_sticker(ctx, line_["emoji"], 540, 360, since - 0.2)
     for a, b, txt in shot["subs"]:
         if a <= t < b:
             text_block(ctx, txt, 1530, 82 * (0.90 + 0.10 * min(1, (t - a) / 0.09)), accent, (t - a) / max(0.01, b - a))
