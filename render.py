@@ -12,8 +12,8 @@ def run(cmd):
 # 1) Sprache mit Wortzeiten (Edge TTS, kein Key noetig)
 import edge_tts
 
-VOICE = payload.get("voice", "de-DE-KatjaNeural")
-RATE = payload.get("rate", "+12%")
+VOICE = payload.get("voice", "de-DE-SeraphinaMultilingualNeural")
+RATE = payload.get("rate", "+6%")
 words = []
 
 
@@ -43,26 +43,36 @@ colors = ["0x1f3b73", "0x5a189a", "0x0b6e4f", "0x9d0208", "0x1d4e89", "0x3d348b"
 
 
 def fetch_image(q, path, seed):
-    prompt = urllib.parse.quote(q + STYLE)
+    prompt = urllib.parse.quote(q + ", " + payload.get("theme", "") + STYLE)
     url = f"https://image.pollinations.ai/prompt/{prompt}?width={W}&height={H}&nologo=true&seed={seed}"
-    for attempt in range(4):
+    for attempt in range(6):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "n8n-render"})
-            data = urllib.request.urlopen(req, timeout=120).read()
+            data = urllib.request.urlopen(req, timeout=180).read()
             if len(data) > 10000:
                 open(path, "wb").write(data)
                 return True
         except Exception as e:
             print("Bild fehlgeschlagen", q, e)
-        time.sleep(5 * (attempt + 1))
+        time.sleep(8 * (attempt + 1))
     return False
 
 
 parts = []
+last_img = None
 for i, q in enumerate(queries):
     img = f"out/img{i}.jpg"
     part = f"out/part{i}.mp4"
+    if i > 0:
+        time.sleep(4)
     if fetch_image(q, img, int(time.time()) + i):
+        last_img = img
+    elif last_img:
+        print("Nehme das vorherige Bild noch einmal fuer Szene", i)
+        img = last_img
+    else:
+        img = None
+    if img:
         if i % 2 == 0:
             z = "min(zoom+0.0006,1.15)"
         else:
@@ -79,7 +89,7 @@ with open("out/list.txt", "w") as f:
         f.write("file '" + os.path.basename(p) + "'\n")
 run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", "out/list.txt", "-c", "copy", "out/silent.mp4"])
 
-# 3) Untertitel: je 2 bis 3 Woerter, passend zur Stimme
+# 3) Untertitel: je 3 Woerter, passend zur Stimme
 events = []
 if words:
     group = 3
