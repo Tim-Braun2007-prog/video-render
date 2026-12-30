@@ -227,6 +227,14 @@ SOUNDS = {"schlag", "wisch", "tonne", "knurren", "atem", "handy", "anstieg", "st
 FX = {"beben", "zittern", "flackern", "glitch", "stille"}
 
 
+def sound(x):
+    """Versteht 'schlag@0', '@0 schlag' und 'schlag (@ende)' gleichermassen."""
+    x = str(x).lower()
+    name = next((w for w in re.findall(r"[a-z]+", x) if w in SOUNDS), None)
+    at = re.search(r"@\s*(ende|\d+(?:\.\d+)?)", x)
+    return name + ("@" + at.group(1) if at else "") if name else None
+
+
 def clean(c, folder):
     """Macht aus dem, was die KI liefert, immer eine gueltige Bauanleitung."""
     have = sorted(int(m.group(1)) for m in (re.match(r"b(\d+)\.png$", f) for f in os.listdir(folder)) if m)
@@ -245,7 +253,7 @@ def clean(c, folder):
         d = [num(d[0], 0, 0, 999), num(d[1], 0, 0, 999)] if isinstance(d, list) and len(d) == 2 and any(d) else None
         out.append({"text": txt, "images": imgs[:4], "puls": num(l.get("puls"), 80, 55, 185), "mood": str(l.get("mood") or ""), "pause": num(l.get("pause"), 0.22, 0, 0.9),
                     "nebel": num(l.get("nebel"), 0.16, 0, 0.4), "fx": [f for f in l.get("fx") or [] if f in FX], "abstand": d,
-                    "sounds": [s for s in l.get("sounds") or [] if re.fullmatch(r"[a-z]+(@(ende|\d+(\.\d+)?))?", str(s)) and s.split("@")[0] in SOUNDS][:3]})
+                    "sounds": [x for x in map(sound, l.get("sounds") or []) if x][:3], "uhr": str(l.get("uhr") or "")[:5]})
     if not out:
         raise SystemExit("Kein Text vorhanden")
     ch = [str(x).upper()[:26] for x in c.get("choice") or [] if str(x).strip()][:2]
@@ -359,7 +367,7 @@ def main(cfg_path, folder, out):
             img[:, :, 2] = np.roll(img[:, :, 2], 14, 1); img[:, :, 0] = np.roll(img[:, :, 0], -14, 1)
         # Texte
         ctx.set_operator(cairo.OPERATOR_CLEAR); ctx.paint(); ctx.set_operator(cairo.OPERATOR_OVER)
-        items = ([("UHRZEIT", cfg["uhr"], False)] if cfg["uhr"] else []) + [ ("PULS", str(int(puls + 2 * math.sin(t * 1.7))), puls > 105)]
+        items = ([("UHRZEIT", l["uhr"] or cfg["uhr"], False)] if l["uhr"] or cfg["uhr"] else []) + [ ("PULS", str(int(puls + 2 * math.sin(t * 1.7))), puls > 105)]
         if l.get("abstand"):
             a0, a1 = l["abstand"]; val = a0 + (a1 - a0) * ease((t - l["t0"]) / (l["t1"] - l["t0"])); items.append(("ABSTAND", f"{val:.0f} m" if val >= 1 else "0 m", val < 30))
         if t > 0.5: hud(ctx, t, items)
