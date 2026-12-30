@@ -1,0 +1,71 @@
+name: film
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Eindeutige Job-ID (wird als Release-Tag verwendet)"
+        required: true
+      payload:
+        description: "JSON mit images, lines, choice, hot, uhr, hero"
+        required: true
+permissions:
+  contents: write
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      liste: ${{ steps.p.outputs.liste }}
+    steps:
+      - id: p
+        env:
+          PAYLOAD: ${{ inputs.payload }}
+        run: |
+          python3 -c "import json,os;n=min(24,len(json.loads(os.environ['PAYLOAD'])['images']));assert n>0;print('liste='+json.dumps(list(range(n))))" >> "$GITHUB_OUTPUT"
+  bild:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        idx: ${{ fromJson(needs.plan.outputs.liste) }}
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          PAYLOAD: ${{ inputs.payload }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$PAYLOAD" > film.json
+          python3 bild.py film.json ${{ matrix.idx }} || python3 bild.py film.json ${{ matrix.idx }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bild-${{ matrix.idx }}
+          path: bilder/*.png
+          retention-days: 3
+  film:
+    needs: bild
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bild-*
+          path: bilder
+          merge-multiple: true
+      - env:
+          PAYLOAD: ${{ inputs.payload }}
+          GH_TOKEN: ${{ github.token }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-lato libcairo2-dev pkg-config > /dev/null
+          pip install -q edge-tts pycairo numpy opencv-python-headless onnxruntime
+          printf '%s' "$PAYLOAD" > film.json
+          python tiefe.py || echo "ohne Tiefenkarten weiter"
+          python film.py film.json bilder video.mp4
+          gh release create "$JOB_ID" video.mp4 --draft --title "Film $JOB_ID" --notes "Automatisch erstellt"
+          gh release edit "$JOB_ID" --draft=false
